@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#070810" />
+    <meta name="description" content="Ashen Oath — a fast, deflect-driven third-person arena fighter. Free-for-all, winner-stays duels, and training over LAN." />
+    <title>Ashen Oath — Blade of the Falling Moon</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230a0c14'/%3E%3Cg fill='%23e02a34'%3E%3Crect x='5' y='2' width='6' height='1'/%3E%3Crect x='3' y='3' width='10' height='1'/%3E%3Crect x='2' y='4' width='12' height='1'/%3E%3Crect x='1' y='5' width='14' height='6'/%3E%3Crect x='2' y='11' width='12' height='1'/%3E%3Crect x='3' y='12' width='10' height='1'/%3E%3Crect x='5' y='13' width='6' height='1'/%3E%3C/g%3E%3Cg fill='%23ff6a5a'%3E%3Crect x='5' y='6' width='6' height='4'/%3E%3Crect x='4' y='7' width='8' height='2'/%3E%3C/g%3E%3Crect x='6' y='7' width='4' height='2' fill='%23ffc2a8'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Ashen Oath game view"></canvas>
+
+      <!-- cinematic grade layers -->
+      <div id="grade" aria-hidden="true"></div>
+      <div id="vignette" aria-hidden="true"></div>
+      <div id="low-hp" aria-hidden="true"></div>
+      <div id="hurt-vignette" aria-hidden="true"></div>
+      <div id="parry-flash" aria-hidden="true"></div>
+      <div id="speedlines" aria-hidden="true"></div>
+
+      <!-- ══════════ MENU ══════════ -->
+      <section id="menu" class="screen" aria-label="Main menu">
+        <header class="menu-top">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true">誓</span>
+            <div class="brand-text">
+              <span class="brand-name">ASHEN OATH</span>
+              <span class="brand-sub">月下の誓い</span>
+              <span class="brand-ver js-app-version"></span>
+            </div>
+          </div>
+          <div class="top-actions">
+            <span class="server-pill" id="server-pill"><i></i><span>LOCAL SERVER</span></span>
+            <button class="icon-btn" id="btn-sound" type="button" title="Toggle sound (M)" aria-label="Toggle sound">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor"/><path class="wave" d="M16 8.5c1.6 1.8 1.6 5.2 0 7M18.8 6c3 3.2 3 8.8 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </button>
+            <button class="icon-btn" id="btn-fullscreen" type="button" title="Fullscreen" aria-label="Toggle fullscreen">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- self-update notice: shown only when the GitHub Releases feed has a newer build -->
+        <div class="update-banner" id="update-banner" role="status" aria-live="polite" hidden>
+          <span class="update-dot" aria-hidden="true"></span>
+          <span class="update-text" id="update-text"></span>
+          <span class="update-bar" id="update-bar" hidden><i id="update-bar-fill"></i></span>
+          <button type="button" class="opt-btn update-btn" id="update-btn" hidden>Update</button>
+          <button type="button" class="update-x" id="update-x" aria-label="Dismiss update notice" title="Dismiss">×</button>
+        </div>
+
+        <div class="menu-main">
+          <div class="menu-rail">
+            <div class="title-wrap">
+              <span class="title-kicker" aria-hidden="true">月下ノ誓</span>
+              <h1 class="title" aria-label="Ashen Oath">
+                <span class="title-top">ASHEN</span>
+                <span class="title-bottom">OATH</span>
+              </h1>
+            </div>
+            <nav class="menu-nav" aria-label="Menu sections">
+              <button class="nav-item" data-panel="story" type="button"><span class="nav-no">01</span><span class="nav-label">New Game</span><span class="nav-badge">SOON</span></button>
+              <button class="nav-item" data-panel="training" type="button"><span class="nav-no">02</span><span class="nav-label">Training</span></button>
+              <button class="nav-item is-active" data-panel="lan" type="button" aria-current="page"><span class="nav-no">03</span><span class="nav-label">LAN Arena</span></button>
+              <button class="nav-item" data-panel="options" type="button"><span class="nav-no">04</span><span class="nav-label">Options</span></button>
+            </nav>
+          </div>
+
+          <div class="menu-panels">
+            <!-- 01 · NEW GAME / STORY -->
+            <div class="menu-panel" data-panel="story" hidden>
+              <div class="panel-head">
+                <span class="panel-kicker">01 / NEW GAME</span>
+                <h2 class="panel-title">The Oath</h2>
+              </div>
+              <div class="soon-stamp">
+                <strong>COMING SOON</strong>
+              </div>
+              <div class="panel-actions">
+                <button class="btn-line is-accent" data-goto-panel="training" type="button">Train the blade <span aria-hidden="true">→</span></button>
+                <button class="btn-line" data-goto-panel="lan" type="button">Enter the LAN arena <span aria-hidden="true">→</span></button>
+              </div>
+            </div>
+
+            <!-- 02 · TRAINING -->
+            <div class="menu-panel" data-panel="training" hidden>
+              <div class="panel-head">
+                <span class="panel-kicker">02 / TRAINING</span>
+                <h2 class="panel-title">Sharpen the Blade</h2>
+              </div>
+              <div class="opt-block">
+                <span class="opt-label">OPPONENT</span>
+                <div class="train-grid" role="group" aria-label="Training opponents">
+                  <button class="opt-btn train-opt is-on" data-train="spar" type="button" aria-pressed="true"><span class="train-no">01</span><span class="train-name">Three brothers</span></button>
+                  <button class="opt-btn train-opt" data-train="solo" type="button" aria-pressed="false"><span class="train-no">02</span><span class="train-name">Empty floor</span></button>
+                  <button class="opt-btn train-opt" data-train="dummy" type="button" aria-pressed="false"><span class="train-no">03</span><span class="train-name">Dummy</span></button>
+                  <button class="opt-btn train-opt" data-train="bot" type="button" aria-pressed="false"><span class="train-no">04</span><span class="train-name">Fighting bot</span></button>
+                  <button class="opt-btn train-opt" data-train="deflect" type="button" aria-pressed="false"><span class="train-no">05</span><span class="train-name">Deflect partner</span></button>
+                </div>
+                <p class="opt-note" id="train-note"></p>
+              </div>
+              <div class="opt-block">
+                <span class="opt-label">BOT DIFFICULTY</span>
+                <div class="opt-row diff-row" role="group" aria-label="Bot difficulty">
+                  <button class="opt-btn" data-diff="easy" type="button" aria-pressed="false">Easy</button>
+                  <button class="opt-btn is-on" data-diff="normal" type="button" aria-pressed="true">Normal</button>
+                  <button class="opt-btn" data-diff="hard" type="button" aria-pressed="false">Hard</button>
+                  <button class="opt-btn" data-diff="master" type="button" aria-pressed="false">Master</button>
+                </div>
+                <p class="opt-note" id="train-diff-note"></p>
+              </div>
+              <div class="opt-block map-block">
+                <span class="opt-label">ARENA</span>
+                <div class="opt-row" id="train-map-row" role="group" aria-label="Training arena">
+                  <button class="map-btn is-on" data-map="courtyard" data-kanji="庭" type="button" aria-pressed="true">Courtyard</button>
+                  <button class="map-btn" data-map="shrine" data-kanji="社" type="button" aria-pressed="false">Shrine</button>
+                  <button class="map-btn" data-map="sunset" data-kanji="夕" type="button" aria-pressed="false">Sunset</button>
+                  <button class="map-btn" data-map="blossom" data-kanji="桜" type="button" aria-pressed="false">Blossom</button>
+                  <button class="map-btn" data-map="dojo" data-kanji="堂" type="button" aria-pressed="false">Dojo</button>
+                </div>
+              </div>
+              <div class="panel-actions">
+                <button class="btn-launch" id="train-begin" type="button">Begin training <span aria-hidden="true">→</span></button>
+                <span class="launch-summary" id="train-summary"></span>
+              </div>
+            </div>
+
+            <!-- 03 · LAN ARENA (default) -->
+            <div class="menu-panel is-active" data-panel="lan" id="lan-panel">
+              <div class="panel-head">
+                <span class="panel-kicker">03 / LAN ARENA</span>
+                <h2 class="panel-title">Enter the Circle</h2>
+              </div>
+              <!-- CoD4-style front door: host a server, or join one -->
+              <div class="net-front" id="net-tab-row" role="group" aria-label="Multiplayer">
+                <button class="opt-btn net-entry is-on" data-net="create" type="button" aria-pressed="true">
+                  <span class="ne-kicker">HOST A MATCH</span>
+                  <span class="ne-title">Start New Server</span>
+                  <span class="ne-sub">Open this PC's arena — bots fill the hall, or wait for friends on your Wi-Fi.</span>
+                </button>
+                <button class="opt-btn net-entry" data-net="join" type="button" aria-pressed="false">
+                  <span class="ne-kicker">JOIN A MATCH</span>
+                  <span class="ne-title">Join Server</span>
+                  <span class="ne-sub">Pick a live LAN lobby from the server browser, or type the host's address.</span>
+                </button>
+              </div>
+
+              <!-- JOIN SERVER: host box + live server browser -->
+              <div class="join-pane" id="join-pane">
+                <div class="join-row" id="join-row">
+                  <label for="join-host">HOST ADDRESS</label>
+                  <input id="join-host" type="text" spellcheck="false" autocomplete="off" placeholder="192.168.1.20:5173" />
+                  <button class="opt-btn" id="join-apply" type="button">Connect</button>
+                </div>
+                <div class="join-browser" id="join-browser">
+                  <div class="join-browser-head">
+                    <span class="opt-label">SERVER BROWSER <i>·</i> LIVE LOBBIES</span>
+                    <span class="join-browser-state" id="join-browser-state" aria-live="polite"></span>
+                    <button class="opt-btn join-refresh" id="join-refresh" type="button" title="Scan the host again for open rooms" aria-label="Refresh the server list">↻ Refresh</button>
+                  </div>
+                  <div class="join-lobbies" id="join-lobbies" role="group" aria-label="Available lobbies"></div>
+                </div>
+              </div>
+
+              <!-- START NEW SERVER: what this machine is serving right now, and how it fills -->
+              <div class="create-pane" id="create-pane">
+                <div class="server-card" id="create-details">
+                  <div class="server-card-head">
+                    <span class="srv-dot" id="srv-dot" aria-hidden="true"></span>
+                    <strong id="srv-status">Starting local server…</strong>
+                    <button class="srv-copy" id="srv-copy" type="button" title="Copy this address">Copy address</button>
+                  </div>
+                  <dl class="server-card-grid">
+                    <div><dt>LAN address</dt><dd><code id="srv-address">—</code></dd></div>
+                    <div><dt>Port</dt><dd id="srv-port">—</dd></div>
+                    <div><dt>Arena</dt><dd id="srv-arena">—</dd></div>
+                    <div><dt>Fighters online</dt><dd id="srv-players">—</dd></div>
+                    <div><dt>Rooms open</dt><dd id="srv-rooms">—</dd></div>
+                    <div><dt>Sidearms</dt><dd id="srv-arsenal">—</dd></div>
+                    <div><dt>Resurrections</dt><dd id="srv-res">—</dd></div>
+                  </dl>
+                </div>
+                <div class="opt-block fill-block">
+                  <span class="opt-label">LOBBY FILL</span>
+                  <div class="opt-row" id="fill-row" role="group" aria-label="Lobby fill">
+                    <button class="opt-btn is-on" data-fill="bots" type="button" aria-pressed="true">Bots fill the lobby</button>
+                    <button class="opt-btn" data-fill="wait" type="button" aria-pressed="false">Wait for friends</button>
+                  </div>
+                </div>
+              </div>
+              <p class="opt-note" id="net-note">This PC hosts the arena. Friends on the same Wi-Fi join with the address below.</p>
+
+              <div class="lan-setup create-only">
+                <div class="name-row">
+                  <label for="name-input">NAME</label>
+                  <input id="name-input" type="text" maxlength="14" spellcheck="false" autocomplete="off" placeholder="Ronin" value="Ronin" />
+                </div>
+                <div class="opt-block map-block">
+                  <span class="opt-label">ARENA</span>
+                  <div class="opt-row" id="lan-map-row" role="group" aria-label="Lobby arena">
+                    <button class="map-btn is-on" data-map="courtyard" data-kanji="庭" type="button" aria-pressed="true">Courtyard</button>
+                    <button class="map-btn" data-map="shrine" data-kanji="社" type="button" aria-pressed="false">Shrine</button>
+                    <button class="map-btn" data-map="sunset" data-kanji="夕" type="button" aria-pressed="false">Sunset</button>
+                    <button class="map-btn" data-map="blossom" data-kanji="桜" type="button" aria-pressed="false">Blossom</button>
+                    <button class="map-btn" data-map="dojo" data-kanji="堂" type="button" aria-pressed="false">Dojo</button>
+                  </div>
+                </div>
+                <div class="opt-block res-block">
+                  <span class="opt-label">RESURRECTIONS <i class="res-sep">·</i> <span class="res-state" id="res-state">Off — no second chances</span></span>
+                  <div class="opt-row" id="res-row" role="group" aria-label="Resurrection charges per fighter">
+                    <button class="res-btn is-on" data-res="0" type="button" aria-pressed="true">None</button>
+                    <button class="res-btn" data-res="1" type="button" aria-pressed="false">1 charge</button>
+                    <button class="res-btn" data-res="2" type="button" aria-pressed="false">2 charges</button>
+                    <button class="res-btn" data-res="3" type="button" aria-pressed="false">3 charges</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Lobby rules: FFA win conditions + per-life loadout. Collapsed by default so the panel stays calm. -->
+              <details class="match-settings create-only" id="match-settings">
+                <summary>
+                  <span class="ms-title">Match settings</span>
+                  <span class="ms-summary" id="ms-summary">First to 12 kills · 6 min · 3 gourds</span>
+                </summary>
+                <div class="ms-body">
+                  <div class="ms-row">
+                    <span class="ms-label">Duel series <small>Duel of Blades — resurrections still apply</small></span>
+                    <div class="ms-chips" id="ms-duel" role="group" aria-label="Duel series length">
+                      <button type="button" data-duel="1">Single</button>
+                      <button type="button" data-duel="3">Best of 3</button>
+                      <button type="button" data-duel="5">Best of 5</button>
+                    </div>
+                  </div>
+                  <div class="ms-row">
+                    <span class="ms-label">Kills to win <small>Moonlit Melee</small></span>
+                    <div class="stepper" role="group" aria-label="Kills to win">
+                      <button type="button" data-ms="kills" data-d="-1" aria-label="One fewer kill">−</button>
+                      <output id="ms-kills">12</output>
+                      <button type="button" data-ms="kills" data-d="1" aria-label="One more kill">+</button>
+                    </div>
+                  </div>
+                  <div class="ms-row">
+                    <span class="ms-label">Time limit <small>optional — reaching the kill goal always wins</small></span>
+                    <div class="ms-chips" id="ms-time" role="group" aria-label="Time limit">
+                      <button type="button" data-time="0">Off</button>
+                      <button type="button" data-time="180">3 min</button>
+                      <button type="button" data-time="360">6 min</button>
+                      <button type="button" data-time="600">10 min</button>
+                      <button type="button" data-time="900">15 min</button>
+                    </div>
+                  </div>
+                  <div class="ms-row">
+                    <span class="ms-label">Gourds <small>heals per life</small></span>
+                    <div class="stepper" role="group" aria-label="Gourds per life">
+                      <button type="button" data-ms="gourds" data-d="-1" aria-label="One fewer gourd">−</button>
+                      <output id="ms-gourds">3</output>
+                      <button type="button" data-ms="gourds" data-d="1" aria-label="One more gourd">+</button>
+                    </div>
+                  </div>
+                  <div class="ms-row">
+                    <span class="ms-label">Sidearm ammo <small>rounds per life</small></span>
+                    <div class="ms-ammo">
+                      <div class="stepper" role="group" aria-label="Mallet swings per life"><span class="st-name">Mallet</span><button type="button" data-ms="ammo" data-wp="mallet" data-d="-1" aria-label="One fewer mallet swing">−</button><output id="ms-ammo-mallet">2</output><button type="button" data-ms="ammo" data-wp="mallet" data-d="1" aria-label="One more mallet swing">+</button></div>
+                      <div class="stepper" role="group" aria-label="Flintlock shots per life"><span class="st-name">Flintlock</span><button type="button" data-ms="ammo" data-wp="pistol" data-d="-1" aria-label="One fewer flintlock shot">−</button><output id="ms-ammo-pistol">3</output><button type="button" data-ms="ammo" data-wp="pistol" data-d="1" aria-label="One more flintlock shot">+</button></div>
+                      <div class="stepper" role="group" aria-label="Bazooka rockets per life"><span class="st-name">Bazooka</span><button type="button" data-ms="ammo" data-wp="bazooka" data-d="-1" aria-label="One fewer bazooka rocket">−</button><output id="ms-ammo-bazooka">1</output><button type="button" data-ms="ammo" data-wp="bazooka" data-d="1" aria-label="One more bazooka rocket">+</button></div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <div class="mode-grid" role="group" aria-label="Choose a game mode">
+                <button class="mode-card mode-ffa" data-mode="ffa" type="button">
+                  <div class="card-top"><span class="card-no">01</span><span class="card-tag">FREE-FOR-ALL</span></div>
+                  <h2>Moonlit Melee</h2>
+                  <div class="card-cta"><span>Enter the hunt</span><span class="cta-arrow" aria-hidden="true">→</span></div>
+                </button>
+
+                <button class="mode-card mode-duel" data-mode="duel" type="button">
+                  <div class="card-top"><span class="card-no">02</span><span class="card-tag">WINNER STAYS</span></div>
+                  <h2>Duel of Blades</h2>
+                  <div class="card-cta"><span>Take your place</span><span class="cta-arrow" aria-hidden="true">→</span></div>
+                </button>
+
+                <button class="mode-card mode-train" data-mode="training" type="button">
+                  <div class="card-top"><span class="card-no">03</span><span class="card-tag">SOLO PRACTICE</span></div>
+                  <h2>Quiet Courtyard</h2>
+                  <div class="card-cta"><span>Begin training</span><span class="cta-arrow" aria-hidden="true">→</span></div>
+                </button>
+              </div>
+
+              <div class="armory create-only" id="armory" role="group" aria-labelledby="armory-label">
+                <div class="armory-head">
+                  <span class="armory-kicker" id="armory-label">ARMORY <i>·</i> SIDEARMS FOR EVERYONE</span>
+                  <span class="armory-state" id="armory-state">Server offline</span>
+                </div>
+                <div class="armory-row">
+                  <button class="armory-item" data-wp="mallet" type="button" aria-pressed="false"><kbd>1</kbd><strong>Squeaky Mallet</strong></button>
+                  <button class="armory-item" data-wp="pistol" type="button" aria-pressed="false"><kbd>2</kbd><strong>Flintlock</strong></button>
+                  <button class="armory-item" data-wp="bazooka" type="button" aria-pressed="false"><kbd>3</kbd><strong>Bazooka</strong></button>
+                  <div class="armory-presets">
+                    <button class="armory-preset" data-preset="none" type="button" title="Disable every sidearm">Katana only</button>
+                    <button class="armory-preset" data-preset="all" type="button" title="Enable every sidearm">All sidearms</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="lobby-strip" id="lobby-strip" aria-live="polite"></div>
+
+              <div class="lan-note create-only">
+                <span class="lan-badge">LAN</span>
+                <span>Wi-Fi players open <code id="lan-url">this address</code></span>
+              </div>
+            </div>
+
+            <!-- 04 · OPTIONS -->
+            <div class="menu-panel" data-panel="options" hidden>
+              <div class="panel-head">
+                <span class="panel-kicker">04 / OPTIONS</span>
+                <h2 class="panel-title">Tune the Blade</h2>
+              </div>
+              <div class="opt-grid">
+                <div class="opt-block gfx-block">
+                  <span class="opt-label">GRAPHICS</span>
+                  <div class="opt-line">
+                    <label for="opt-quality">Quality preset</label>
+                    <select id="opt-quality" class="opt-select">
+                      <option value="auto">Auto (tuned for this device)</option>
+                      <option value="low">Low — potato mode</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
+                    <output id="opt-quality-val">AUTO</output>
+                  </div>
+                  <div class="opt-line"><label for="opt-pixel">Pixel size</label><input type="range" id="opt-pixel" min="1" max="6" step="1" value="3" /><output id="opt-pixel-val">3×</output></div>
+                  <div class="opt-line"><label for="opt-fov">Field of view</label><input type="range" id="opt-fov" min="50" max="85" step="1" value="62" /><output id="opt-fov-val">62°</output></div>
+                  <div class="opt-line"><label for="opt-camdist">Camera distance</label><input type="range" id="opt-camdist" min="0.7" max="1.5" step="0.05" value="1" /><output id="opt-camdist-val">100%</output></div>
+                  <div class="opt-line"><label for="opt-particles">Particles &amp; effects</label><input type="range" id="opt-particles" min="0.2" max="1" step="0.1" value="1" /><output id="opt-particles-val">100%</output></div>
+                  <div class="opt-line"><label for="opt-shadow">Cast shadows (High)</label><input type="checkbox" id="opt-shadow" checked /></div>
+                  <div class="opt-line"><label for="opt-shake">Screen shake</label><input type="range" id="opt-shake" min="0" max="1" step="0.1" value="1" /><output id="opt-shake-val">100%</output></div>
+                  <p class="opt-note" id="opt-gfx-note">Auto watches your frame time and steps quality down if the game runs slow. Settings are saved on this device.</p>
+                </div>
+                <div class="opt-block">
+                  <span class="opt-label">CONTROLS</span>
+                  <div class="opt-line"><label for="opt-sens">Look sensitivity</label><input type="range" id="opt-sens" min="0.3" max="2.5" step="0.05" value="1" /><output id="opt-sens-val">1.00</output></div>
+                  <div class="opt-line"><label for="opt-invert">Invert vertical look</label><input type="checkbox" id="opt-invert" /></div>
+                </div>
+                <div class="opt-block">
+                  <span class="opt-label">AUDIO</span>
+                  <div class="opt-line"><label for="opt-vol">Volume</label><input type="range" id="opt-vol" min="0" max="1" step="0.05" value="0.8" /><output id="opt-vol-val">80%</output></div>
+                  <div class="opt-line"><label for="opt-mute">Mute all sound</label><input type="checkbox" id="opt-mute" /></div>
+                </div>
+              </div>
+                <div class="opt-block touch-block">
+                  <span class="opt-label">TOUCH CONTROLS</span>
+                  <div class="opt-line"><label for="opt-joy-size">Joystick size</label><input type="range" id="opt-joy-size" min="90" max="190" step="2" value="132" /><output id="opt-joy-size-val">132px</output></div>
+                  <div class="opt-line"><label for="opt-joy-x">Joystick from left</label><input type="range" id="opt-joy-x" min="4" max="180" step="2" value="20" /><output id="opt-joy-x-val">20px</output></div>
+                  <div class="opt-line"><label for="opt-joy-y">Joystick from bottom</label><input type="range" id="opt-joy-y" min="4" max="180" step="2" value="24" /><output id="opt-joy-y-val">24px</output></div>
+                  <div class="opt-line"><label for="opt-tbtn-scale">Action buttons size</label><input type="range" id="opt-tbtn-scale" min="70" max="140" step="2" value="100" /><output id="opt-tbtn-scale-val">100%</output></div>
+                  <div class="opt-line"><label for="opt-tbtn-x">Buttons from right</label><input type="range" id="opt-tbtn-x" min="4" max="180" step="2" value="14" /><output id="opt-tbtn-x-val">14px</output></div>
+                  <div class="opt-line"><label for="opt-tbtn-y">Buttons from bottom</label><input type="range" id="opt-tbtn-y" min="4" max="200" step="2" value="16" /><output id="opt-tbtn-y-val">16px</output></div>
+                  <div class="opt-row touch-reset-row"><button type="button" class="opt-btn" id="opt-touch-reset">Reset touch layout</button></div>
+                  <p class="opt-note">Move and resize the joystick and the blade buttons until they sit under your thumbs. Saved on this device.</p>
+                </div>
+              <div class="opt-block keys-block">
+                <span class="opt-label">CONTROLS</span>
+                <ul class="keys-list">
+                  <li><kbd>WASD</kbd><span>Move · <kbd>Shift</kbd> sprint</span></li>
+                  <li><kbd>Mouse</kbd><span>Look</span></li>
+                  <li><kbd>LMB</kbd><span>Light combo (5 hits) · hold = charged thrust</span></li>
+                  <li><kbd>RMB</kbd><span>Guard · tap just before impact = deflect</span></li>
+                  <li><kbd>RMB</kbd>+<kbd>LMB</kbd><span>Combat Art</span></li>
+                  <li><kbd>Q</kbd><span>Thrust — unblockable pierce (deflect or Mikiri Counter)</span></li>
+                  <li><kbd>1 2 3</kbd><span>Sidearms</span></li>
+                  <li><kbd>F</kbd><span>Deathblow (on a posture-broken foe)</span></li>
+                  <li><kbd>Tab</kbd><span>Lock on</span></li>
+                  <li><kbd>Ctrl</kbd><span>Step / roll · forward = Mikiri Counter vs red thrust</span></li>
+                  <li><kbd>Space</kbd><span>Leap · jump a red sweep, <kbd>Space</kbd> again to Head Stomp</span></li>
+                  <li><kbd>R</kbd><span>Heal (drink gourd, 3 sips)</span></li>
+                  <li><kbd>M</kbd><span>Mute</span></li>
+                  <li><kbd>Esc</kbd><span>Release mouse</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <aside class="menu-side" aria-hidden="true">
+            <div class="side-seal">
+              <span class="seal-kanji">誓</span>
+              <i></i>
+              <small>ASHEN OATH</small>
+            </div>
+            <div class="side-vertical">月下ノ誓</div>
+            <div class="side-meta"><span>FIVE ARENAS</span><span>ONE BLADE</span></div>
+            <div class="side-cross"><i></i><i></i></div>
+          </aside>
+        </div>
+
+        <footer class="menu-footer">
+          <span>ASHEN OATH <em class="menu-version js-app-version"></em></span>
+          <span><kbd>M</kbd> MUTE · <kbd>ESC</kbd> MENU</span>
+        </footer>
+      </section>
+
+      <!-- ══════════ HUD ══════════ -->
+      <section id="hud" class="hud" aria-label="In-game HUD" hidden>
+        <div id="world-markers" aria-hidden="true"></div>
+
+        <!-- top centre -->
+        <div class="hud-top">
+          <span class="hud-mode" id="hud-mode">MOONLIT MELEE</span>
+          <div class="hud-objective-wrap">
+            <span id="hud-objective">FIRST TO 12 KILLS</span>
+            <span class="hud-sep"></span>
+            <span id="hud-timer">6:00</span>
+          </div>
+          <span class="hud-fps" id="hud-fps" aria-hidden="true"></span>
+          <!-- your posture: top centre, only while it is above zero (see ui.ts) -->
+          <div class="bar-row posture-row posture-center" id="posture-center" hidden>
+            <span class="bar-label">POSTURE</span>
+            <div class="bar posture"><div class="bar-fill" id="post-fill"></div><div class="posture-ticks"></div></div>
+            <span class="bar-num" id="post-num">0</span>
+          </div>
+        </div>
+
+        <div id="kill-feed" aria-live="polite"></div>
+
+        <!-- top-left vitals -->
+        <div class="vitals" id="vitals">
+          <div class="vitals-head">
+            <div class="vitals-name"><span id="hud-name">Ronin</span><small id="hud-role">RONIN · YOU</small></div>
+            <div class="vitals-score"><span id="hud-kd">0 KILLS</span><strong id="hud-streak"></strong></div>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">VITALITY</span>
+            <div class="bar hp"><div class="bar-ghost" id="hp-ghost"></div><div class="bar-fill" id="hp-fill"></div></div>
+            <span class="bar-num" id="hp-num">100</span>
+          </div>
+          <div class="vitals-foot">
+            <div class="gourds" id="gourds" title="Healing gourds"><span class="gourd"></span><span class="gourd"></span><span class="gourd"></span></div>
+            <span class="vitals-state" id="vitals-state">STEADY</span>
+          </div>
+        </div>
+
+        <!-- top-right board (collapsed by default to keep the courtyard uncluttered) -->
+        <aside class="board collapsed" id="board">
+          <button class="board-head" id="board-toggle" type="button" aria-expanded="false" aria-controls="board-body" title="Show / hide standings">
+            <span id="board-title">STANDINGS</span><span id="board-sub">FIRST TO 12</span><i class="board-caret" aria-hidden="true"></i>
+          </button>
+          <div id="board-body"></div>
+        </aside>
+
+        <!-- spectator strip -->
+        <div id="spectator-bar" hidden>
+          <span class="spec-eye">◉</span>
+          <div><strong>SPECTATING THE DUEL</strong><span id="spec-sub">You are in the queue — the victor holds the floor.</span></div>
+          <span class="spec-pos" id="spec-pos">QUEUE #1</span>
+        </div>
+
+        <!-- centre reticle / hitmarker / execute prompt -->
+        <div id="reticle" aria-hidden="true"><span></span></div>
+        <div id="hitmarker" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div id="execute-prompt" aria-hidden="true"><kbd>F</kbd><span class="exec-desk">DEATHBLOW</span><span class="exec-touch">TAP SLASH · DEATHBLOW</span></div>
+
+        <!-- round banners -->
+        <div id="banner" aria-live="assertive">
+          <div class="banner-kicker" id="banner-kicker"></div>
+          <div class="banner-main" id="banner-main"></div>
+          <div class="banner-sub" id="banner-sub"></div>
+        </div>
+
+        <!-- bottom abilities -->
+        <div class="ability-bar" id="ability-bar">
+          <div class="ability" data-ab="light"><kbd>LMB</kbd><div class="ab-icon slash"><i></i></div><span>Slash</span></div>
+          <div class="ability" data-ab="guard"><kbd>RMB</kbd><div class="ab-icon guard"><i></i></div><span>Deflect</span></div>
+          <div class="ability" data-ab="heavy"><kbd>Q</kbd><div class="ab-icon heavy"><i></i></div><span>Thrust</span></div>
+          <div class="ability sidearm" data-ab="mallet" hidden><kbd>1</kbd><div class="ab-icon side-mallet"><i></i><b class="cool" id="cool-mallet"></b></div><span>Mallet</span></div>
+          <div class="ability sidearm" data-ab="pistol" hidden><kbd>2</kbd><div class="ab-icon side-pistol"><i></i><b class="cool" id="cool-pistol"></b></div><span>Flintlock</span></div>
+          <div class="ability sidearm" data-ab="bazooka" hidden><kbd>3</kbd><div class="ab-icon side-bazooka"><i></i><b class="cool" id="cool-bazooka"></b></div><span>Bazooka</span></div>
+          <div class="ability" data-ab="dodge"><kbd>Ctrl</kbd><div class="ab-icon step"><i></i><b class="cd" id="cd-dodge"></b></div><span>Step</span></div>
+          <div class="ability" data-ab="heal" title="Heal — drink from the gourd (R)"><kbd>R</kbd><div class="ab-icon heal"><i></i><b class="count" id="heal-count">3</b></div><span>Heal</span></div>
+          <div class="ability exec" data-ab="deathblow"><kbd>F</kbd><div class="ab-icon exec"><i></i></div><span>Execute</span></div>
+          <div class="ability" data-ab="lock" id="ab-lock" role="button" tabindex="0" title="Lock on (Tab)"><kbd>Tab</kbd><div class="ab-icon lock"><i></i></div><span>Lock</span></div>
+        </div>
+
+        <div class="hud-corners" aria-hidden="true">
+          <span class="hc tl"></span><span class="hc tr"></span><span class="hc bl"></span><span class="hc br"></span>
+        </div>
+
+        <button id="hud-leave" title="Open menu (Esc)">MENU <kbd>Esc</kbd></button>
+
+        <div id="chat">
+          <div id="chat-log" aria-live="polite"></div>
+          <form id="chat-form" autocomplete="off">
+            <span>SAY</span><input id="chat-input" type="text" maxlength="90" placeholder="Press Enter to speak to the courtyard…" />
+          </form>
+        </div>
+      </section>
+
+      <!-- ══════════ OVERLAYS ══════════ -->
+      <div id="focus-overlay" class="overlay" hidden>
+        <div class="overlay-card">
+          <span class="overlay-kicker" id="focus-kicker">FOCUS RELEASED</span>
+          <h2 id="focus-title">The blade waits.</h2>
+          <p id="focus-text">Click below to capture the mouse and return to the courtyard. The duel continues while this is open.</p>
+          <div class="overlay-actions">
+            <button class="btn primary" id="btn-resume">Return to the fight</button>
+            <button class="btn ghost" id="btn-leave">Leave to menu</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="results-overlay" class="overlay" hidden>
+        <div class="overlay-card results-card">
+          <span class="overlay-kicker" id="results-kicker">MOONLIT MELEE · COMPLETE</span>
+          <h2 id="results-title">Victory</h2>
+          <p id="results-sub"></p>
+          <div id="results-table"></div>
+          <div id="vote-panel" hidden>
+            <div class="vote-head"><span class="vote-title">Next arena</span><span class="vote-timer" id="vote-timer"></span></div>
+            <div class="vote-maps" id="vote-maps" role="group" aria-label="Vote for the next arena"></div>
+            <div class="vote-foot" id="vote-foot"></div>
+          </div>
+          <div class="overlay-actions">
+            <button class="btn primary" id="btn-results-continue">Next round starts shortly…</button>
+            <button class="btn ghost" id="btn-results-leave">Leave to menu</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="connecting" class="overlay" hidden>
+        <div class="overlay-card small">
+          <span class="overlay-kicker">ENTERING THE COURTYARD</span>
+          <h2 id="connecting-title">Crossing the threshold…</h2>
+          <p id="connecting-text">Waking the local server.</p>
+          <div class="loader"><i></i><i></i><i></i></div>
+        </div>
+      </div>
+
+      <!-- start-up update gate: shown while a newer build is downloading / ready to install -->
+      <div id="boot-update" class="overlay boot-update" role="dialog" aria-modal="true" aria-labelledby="boot-update-title" hidden>
+        <div class="overlay-card small boot-update-card">
+          <span class="overlay-kicker" id="boot-update-kicker">UPDATE</span>
+          <h2 id="boot-update-title">Updating Ashen Oath</h2>
+          <p id="boot-update-text">Checking for a new version…</p>
+          <div class="boot-update-bar" id="boot-update-bar" role="progressbar" aria-label="Update download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="boot-update-fill"></i></div>
+          <p class="boot-update-pct" id="boot-update-pct">0%</p>
+          <div class="overlay-actions">
+            <button class="btn primary" id="boot-update-main" type="button" hidden>Restart &amp; update</button>
+            <button class="btn ghost" id="boot-update-later" type="button">Later</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="toast" role="status" aria-live="polite"></div>
+      <div id="rotate-hint" aria-hidden="true">
+        <div class="rh-icon"></div>
+        <strong>Turn the phone sideways</strong>
+        <span>Ashen Oath is played in landscape — the courtyard is wider than it is tall.</span>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

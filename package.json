@@ -1,0 +1,76 @@
+{
+  "name": "ashen-oath",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "description": "Ashen Oath - a fast, third-person duel arena with deflect-based sword combat.",
+  "author": "Ashen Oath",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev": "node server/index.mjs --dev",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs",
+    "preview": "node server/index.mjs",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs",
+    "app": "electron .",
+    "dist": "node scripts/dist.mjs",
+    "dist:apk": "node scripts/build-apk.mjs",
+    "set-version": "node scripts/set-version.mjs"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^6.0.0",
+    "@fontsource/manrope": "^6.0.0",
+    "three": "^0.180.0",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@types/three": "^0.180.0",
+    "@types/ws": "^8.18.1",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.1.7"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "build": {
+    "appId": "com.ashenoath.game",
+    "productName": "Ashen Oath",
+    "copyright": "Ashen Oath",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "server/**/*",
+      "electron/**/*",
+      "release.config.json",
+      "package.json",
+      "!node_modules/@fontsource/**/*",
+      "!node_modules/three/**/*",
+      "!node_modules/@types/**/*"
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Ashen-Oath-Portable.exe"
+    },
+    "compression": "store"
+  }
+}
