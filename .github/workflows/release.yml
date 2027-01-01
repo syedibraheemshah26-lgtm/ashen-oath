@@ -50,9 +50,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      # The ubuntu runner image already ships the Android SDK, sdkmanager and ANDROID_HOME. The
+      # setup-android action is not used: its default package list asks for the retired "tools"
+      # package, which makes sdkmanager exit 1 before the game's own build even starts.
       - name: Install Android SDK packages
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "build-tools;34.0.0" "platform-tools"
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - run: npm ci
       - name: Build release APK (signed with the project key)
         run: node scripts/build-apk.mjs
