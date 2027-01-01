@@ -74,7 +74,9 @@ jobs:
           "$SDKM" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - run: npm ci
       - name: Build release APK (signed with the project key)
-        run: node scripts/build-apk.mjs
+        run: |
+          chmod +x android/gradlew
+          node scripts/build-apk.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: android
