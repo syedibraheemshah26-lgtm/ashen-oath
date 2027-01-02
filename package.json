@@ -1,6 +1,6 @@
 {
   "name": "ashen-oath",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "description": "Ashen Oath - a fast, third-person duel arena with deflect-based sword combat.",
