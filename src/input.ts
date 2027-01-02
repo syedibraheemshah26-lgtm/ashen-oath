@@ -9,6 +9,37 @@ export type GameAction =
  *  Guard + Attack (tap or hold) is a Combat Art. */
 const HOLD_MS = 280;
 
+/** Rebindable keyboard actions (the mouse buttons and touch pad are fixed). */
+export type BindAction =
+  | 'forward' | 'back' | 'left' | 'right' | 'sprint'
+  | 'attack' | 'guard' | 'thrust' | 'dodge' | 'jump' | 'heal' | 'deathblow' | 'lock'
+  | 'mallet' | 'pistol' | 'bazooka';
+
+export const DEFAULT_BINDS: Record<BindAction, string> = {
+  forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', sprint: 'ShiftLeft',
+  attack: 'KeyJ', guard: 'KeyK', thrust: 'KeyQ', dodge: 'ControlLeft', jump: 'Space',
+  heal: 'KeyR', deathblow: 'KeyF', lock: 'Tab',
+  mallet: 'Digit1', pistol: 'Digit2', bazooka: 'Digit3',
+};
+const BIND_STORE = 'ashen.binds.v1';
+
+/** Short, human-facing name for a KeyboardEvent.code, e.g. 'KeyQ' → 'Q', 'ShiftLeft' → 'Shift'. */
+export function keyLabel(code: string): string {
+  if (!code) return '—';
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return 'Num ' + code.slice(6);
+  if (code.startsWith('Arrow')) return code.slice(5);
+  const named: Record<string, string> = {
+    ShiftLeft: 'Shift', ShiftRight: 'R-Shift', ControlLeft: 'Ctrl', ControlRight: 'R-Ctrl',
+    AltLeft: 'Alt', AltRight: 'R-Alt', Space: 'Space', Tab: 'Tab', Escape: 'Esc', Enter: 'Enter',
+    Backspace: 'Bksp', CapsLock: 'Caps', Comma: ',', Period: '.', Slash: '/', Semicolon: ';',
+    Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=',
+    Backquote: '`',
+  };
+  return named[code] ?? code.replace(/^(Key|Digit)/, '');
+}
+
 /** Tap Shift shorter than this = step dodge; holding it past this point = sprint (Sekiro style). */
 const SHIFT_TAP_MS = 190;
 
@@ -30,6 +61,10 @@ export class Input {
   /** Mouse / touch look multipliers, set from Options. */
   lookSens = 1;
   invertY = false;
+
+  /** Keyboard layout, editable from Options → Controls (saved on this device). */
+  binds: Record<BindAction, string> = { ...DEFAULT_BINDS };
+  onBindsChange: (() => void) | null = null;
 
   /**
    * TPS trigger: true while a sidearm is drawn (Game mirrors the snapshot's `eq` here). The attack
@@ -80,6 +115,7 @@ export class Input {
   onAnyAction: (() => void) | null = null;
 
   constructor() {
+    this.loadBinds();
     const params = new URLSearchParams(location.search);
     this.isTouch = params.has('touch') || matchMedia('(pointer: coarse)').matches;
     if (this.isTouch) document.body.classList.add('touch');
@@ -224,47 +260,106 @@ export class Input {
     this.holdFired = false;
   }
 
+  // ── Rebinding ────────────────────────────────────────────────────────────
+
+  private loadBinds() {
+    try {
+      const raw = localStorage.getItem(BIND_STORE);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as Partial<Record<BindAction, string>>;
+      for (const k of Object.keys(DEFAULT_BINDS) as BindAction[]) {
+        if (typeof saved[k] === 'string' && saved[k]) this.binds[k] = saved[k];
+      }
+    } catch { /* corrupt or unavailable storage: fall back to defaults */ }
+  }
+
+  /** Bind `code` to `action`. If another action already used that key the two are swapped, so no
+   *  key ever ends up bound to two things. Saved to this device. */
+  setBind(action: BindAction, code: string) {
+    const prev = this.binds[action];
+    for (const k of Object.keys(this.binds) as BindAction[]) {
+      if (k !== action && this.binds[k] === code) this.binds[k] = prev;
+    }
+    this.binds[action] = code;
+    try { localStorage.setItem(BIND_STORE, JSON.stringify(this.binds)); } catch { /* ignore */ }
+    this.releaseAll();
+    this.onBindsChange?.();
+  }
+
+  resetBinds() {
+    this.binds = { ...DEFAULT_BINDS };
+    try { localStorage.removeItem(BIND_STORE); } catch { /* ignore */ }
+    this.releaseAll();
+    this.onBindsChange?.();
+  }
+
+  /** Which action a physical key currently triggers (with the built-in aliases: arrow keys move,
+   *  C also steps, right Shift / right Ctrl mirror their left twins). */
+  private actionFor(code: string): BindAction | null {
+    const b = this.binds;
+    if (b.forward === code) return 'forward';
+    if (b.back === code) return 'back';
+    if (b.left === code) return 'left';
+    if (b.right === code) return 'right';
+    if (b.sprint === code) return 'sprint';
+    if (b.attack === code) return 'attack';
+    if (b.guard === code) return 'guard';
+    if (b.thrust === code) return 'thrust';
+    if (b.dodge === code) return 'dodge';
+    if (b.jump === code) return 'jump';
+    if (b.heal === code) return 'heal';
+    if (b.deathblow === code) return 'deathblow';
+    if (b.lock === code) return 'lock';
+    if (b.mallet === code) return 'mallet';
+    if (b.pistol === code) return 'pistol';
+    if (b.bazooka === code) return 'bazooka';
+    // aliases, only while the primary key is still the stock one
+    if (b.sprint === 'ShiftLeft' && code === 'ShiftRight') return 'sprint';
+    if (b.dodge === 'ControlLeft' && (code === 'ControlRight' || code === 'KeyC')) return 'dodge';
+    return null;
+  }
+
   private onKeyDown(e: KeyboardEvent) {
     if (!this.enabled) return;
     const code = e.code;
     if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(code)) e.preventDefault();
+    const act = this.actionFor(code);
     if (e.repeat) {
-      // Held J with a sidearm drawn keeps firing (throttled to the trigger repeat).
+      // Held attack key with a sidearm drawn keeps firing (throttled to the trigger repeat).
       const now = performance.now();
-      if (code === 'KeyJ' && this.autoFire && now >= this.keyAutoNext) {
+      if (act === 'attack' && this.autoFire && now >= this.keyAutoNext) {
         this.keyAutoNext = now + this.autoFireRepeatMs;
         this.push('light');
       }
       return;
     }
     this.keys.add(code);
-    switch (code) {
-      case 'KeyQ': this.push('thrust'); break; // the heavy slot is the thrust
-      case 'Digit1': this.push('use:mallet'); break;
-      case 'Digit2': this.push('use:pistol'); break;
-      case 'Digit3': this.push('use:bazooka'); break;
-      case 'KeyF': this.push('deathblow'); break;
-      case 'KeyR': this.push('heal'); break;
-      case 'Space': this.push('jump'); break;
-      case 'ControlLeft': case 'ControlRight': case 'KeyC': this.push('dodge'); break;
-      case 'Tab': this.push('lock'); break;
-      case 'ShiftLeft': case 'ShiftRight': this.shiftDown(e.timeStamp); break;
-      case 'KeyJ':
+    switch (act) {
+      case 'thrust': this.push('thrust'); break; // the heavy slot is the thrust
+      case 'mallet': this.push('use:mallet'); break;
+      case 'pistol': this.push('use:pistol'); break;
+      case 'bazooka': this.push('use:bazooka'); break;
+      case 'deathblow': this.push('deathblow'); break;
+      case 'heal': this.push('heal'); break;
+      case 'jump': this.push('jump'); break;
+      case 'dodge': this.push('dodge'); break;
+      case 'lock': this.push('lock'); break;
+      case 'sprint': this.shiftDown(e.timeStamp); break;
+      case 'attack':
         this.keyAutoNext = performance.now() + this.autoFireRepeatMs;
         this.push(this.execReady() ? 'deathblow' : this.guardHeld() ? 'art' : 'light');
         break;
-      case 'KeyK': this.guardHeldKey = true; this.push('guardDown'); break;
-      case 'Escape':
-        if (!this.locked) this.push('pause');
-        break;
+      case 'guard': this.guardHeldKey = true; this.push('guardDown'); break;
     }
+    if (code === 'Escape' && !this.locked) this.push('pause');
   }
 
   private onKeyUp(e: KeyboardEvent) {
     const code = e.code;
     this.keys.delete(code);
-    if (code === 'ShiftLeft' || code === 'ShiftRight') this.shiftUp(e.timeStamp);
-    if (code === 'KeyK' && this.guardHeldKey) {
+    const act = this.actionFor(code);
+    if (act === 'sprint') this.shiftUp(e.timeStamp);
+    if (act === 'guard' && this.guardHeldKey) {
       this.guardHeldKey = false;
       if (this.enabled) this.push('guardUp');
     }
@@ -354,10 +449,11 @@ export class Input {
   /** Screen-space movement intent: right = +x, forward = +y. */
   moveAxes(): { x: number; y: number } {
     let x = 0, y = 0;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) y += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) y -= 1;
+    const b = this.binds;
+    if (this.keys.has(b.right) || this.keys.has('ArrowRight')) x += 1;
+    if (this.keys.has(b.left) || this.keys.has('ArrowLeft')) x -= 1;
+    if (this.keys.has(b.forward) || this.keys.has('ArrowUp')) y += 1;
+    if (this.keys.has(b.back) || this.keys.has('ArrowDown')) y -= 1;
     x += this.stickX;
     y += this.stickY;
     const m = Math.hypot(x, y);
@@ -397,7 +493,7 @@ export class Input {
         <button class="tbtn tb-lock" data-touch="lock" aria-label="Lock on"><span>LOCK</span></button>
         <button class="tbtn tb-step" data-touch="dodge" aria-label="Step"><span>STEP</span></button>
         <button class="tbtn tb-jump" data-touch="jump" aria-label="Leap"><span>LEAP</span></button>
-        <button class="tbtn tb-defend" data-touch="guard" aria-label="Guard — tap to parry"><span>GUARD</span><small>parry</small></button>
+        <button class="tbtn tb-defend" data-touch="guard" aria-label="Block — tap just before impact to deflect"><span>BLOCK</span><small>tap = deflect</small></button>
         <button class="tbtn tb-slash" data-touch="attack" aria-label="Attack — tap to slash, hold to heavy, tap to execute when armed">
           <span class="tb-l tb-l-slash">SLASH</span>
           <span class="tb-l tb-l-exec">EXECUTE</span>

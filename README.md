@@ -153,11 +153,11 @@ PORT=5200 HOST=0.0.0.0 npm run dev
 | Light slash (5-hit chain, finisher spin) | `LMB` / `J` | tap ATTACK |
 | Charged thrust (long reach, unblockable — deflect or Mikiri it) | hold `LMB` / hold `J` | hold ATTACK |
 | Thrust — unblockable pierce (deflect it, or Mikiri Counter it) | `Q` | — |
-| Combat Art (wide spinning cut) | `RMB` + `LMB` / `K` + `J` | GUARD + tap ATTACK |
-| Deflect / guard (hold) | `RMB` / `K` | GUARD (arms the parry, then holds the block) |
+| Combat Art (wide spinning cut) | `RMB` + `LMB` / `K` + `J` | BLOCK + tap ATTACK |
+| Block (hold) · tap just before impact = deflect | `RMB` / `K` | BLOCK (arms the deflect on press, then holds the block) |
 | Step / dodge | `Ctrl` / `C` | STEP button |
 | Leap | `Space` | LEAP button |
-| Lock on / cycle target | `Tab` | LOCK chip |
+| Lock on / cycle target (hard lock: the camera keeps the target framed, left/right orbits, up/down closes in or backs off, your body faces the target while strafing) | `Tab` | LOCK chip |
 | Deathblow (on a Broken foe in front of you) | `F` (or a tap on attack while it reads EXECUTE) | tap ATTACK while it reads EXECUTE |
 | Drink gourd | `R` | GOURD chip |
 | Sidearm — Squeaky Mallet | `1` | MALLET chip |
@@ -169,7 +169,7 @@ PORT=5200 HOST=0.0.0.0 npm run dev
 
 **One attack control.** On touch, ATTACK is a single button: tap for a slash, hold for a charged thrust, and a
 tap becomes the deathblow while the button reads EXECUTE (which only lights up when a Broken foe is within reach
-and inside your forward arc). Holding GUARD while you tap or hold ATTACK turns it into a Combat Art. Gourd, lock and any armed sidearms sit in the top strip, away from the combat cluster: once the Armory enables the mallet, flintlock or bazooka, each one gets its own MALLET / FLINTLOCK / BAZOOKA chip there (with its round count) that fires exactly like the number keys. The board
+and inside your forward arc). Holding BLOCK while you tap or hold ATTACK turns it into a Combat Art. Gourd, lock and any armed sidearms sit in the top strip, away from the combat cluster: once the Armory enables the mallet, flintlock or bazooka, each one gets its own MALLET / FLINTLOCK / BAZOOKA chip there (with its round count) that fires exactly like the number keys. The board
 collapses to a compact strip on phones, which play in landscape only — in portrait the page shows a rotate hint.
 Held sideways, the menu itself compacts to the three mode cards with the **Armory** directly beneath them, so a
 touch-only player can arm sidearms before joining. The arena picker, player name and Resurrections selector are
@@ -181,8 +181,15 @@ key spends one round, does nothing while the Armory has it off or the magazine i
 until the next spawn refills it. The katana is always there: `LMB`/`J` slashes (hold it for the charged thrust,
 hold guard for the Combat Art) and `Q` is always the thrust, never a random weapon.
 
+**Rebindable keys.** Options → Controls lists every keyboard action as a key tile: click a tile, press the key
+you want, and it is saved on this device (the mouse buttons and touch pad stay fixed). Binding a key another
+action already uses swaps the two instead of leaving one unbound; `Esc` cancels while a tile waits for input, and
+**Reset keys** restores the defaults. The same Options panel is also reachable in the middle of a match — the
+pause card offers **Options** next to *Return to the fight* / *Leave to menu*, and **Back to the match** (or `Esc`)
+returns to the pause card.
+
 The browser captures the mouse while you fight. Pressing `Esc` (or the MENU button) opens the pause card,
-where you can return to the fight or leave to the main menu.
+where you can return to the fight, open Options, or leave to the main menu.
 
 ## How the fight works
 
@@ -191,8 +198,10 @@ where you can return to the fight or leave to the main menu.
   damage instead, their swing recoils into a stagger, and any follow-up they had queued is lost — the
   attacker's combo priority is broken. The bell rings and the deflector's blade flashes. Holding guard still
   blocks (zero vitality loss, moderate posture), but a guard raised too early is just a block.
-- **Don't tap-spam guard.** Releasing guard without a successful deflect shortens your next deflect window
-  (0.2 s → 0.067 s → none for rapid taps). It resets after 0.5 s without a tap, or on a successful deflect.
+- **Don't tap-spam guard.** A tapped block stays up for at least 0.3 s before it lowers, so it cannot be
+  flicked on and off frame by frame. Releasing guard without a successful deflect also shortens your next
+  deflect window (0.2 s → 0.067 s → none for rapid taps); it resets after 0.5 s without a tap, or on a
+  successful deflect.
 - **Clean hits hurt health, and shake posture.** A clean hit takes vitality and adds the swing's full
   posture value to the victim's bar, plus a longer hit-stun that leaves them reeling long enough for a follow-up.
   Posture can sit at 100% without breaking; it **only breaks** when the fighter takes a clean hit or blocks

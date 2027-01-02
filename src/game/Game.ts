@@ -198,6 +198,8 @@ export class Game {
   lockId: string | null = null;
   /** Seconds left of the one-shot camera framing turn when a lock is freshly taken (mouse look is free after). */
   lockFrameT = 0;
+  /** 0 = free over-the-shoulder rig, 1 = centred lock-on rig (eased). */
+  private lockBlend = 0;
   /** Game time of the last mouse-look movement; the locked camera only soft-follows once the mouse has rested. */
   lookMoveAt = -10;
   private autoLockDisabled = false;
@@ -1445,31 +1447,24 @@ export class Game {
         // look controls
         const gunAiming = self.eq === 'pistol' || self.eq === 'bazooka' || (self.state === 'attack' && self.kind === 'side' && (self.wp === 'pistol' || self.wp === 'bazooka'));
         if (Math.abs(look.dx) > 0.001 || Math.abs(look.dy) > 0.001) this.lookMoveAt = this.time;
-        if (this.lockId) {
-          const t = this.entities.get(this.lockId);
-          if (t) {
-            // Lock-on no longer owns the camera: a short one-shot framing turn when the lock is
-            // freshly taken swings the view onto the target, after that the mouse is free. Once the
-            // mouse rests for a moment a gentle soft-follow re-centres the target (Sekiro-style):
-            // strong framing while lockFrameT runs, slow drift back after ~1.1 s without mouse look,
-            // and no fight against the mouse while the player is actively looking around.
-            const desiredYaw = Math.atan2(t.last.x - self.x, t.last.z - self.z);
-            if (this.lockFrameT > 0) {
-              this.lockFrameT = Math.max(0, this.lockFrameT - dt);
-              this.viewYaw = lerpAngle(this.viewYaw, desiredYaw, 1 - Math.exp(-10 * dt));
-            } else if (this.time - this.lookMoveAt > 1.1) {
-              this.viewYaw = lerpAngle(this.viewYaw, desiredYaw, 1 - Math.exp(-2.2 * dt));
-            }
-            if (gunAiming) {
-              // keep the reticle on the locked target's chest too, so screen centre agrees with the shot
-              const q = t.renderSnap;
-              const d = Math.hypot(q.x - self.x, q.z - self.z) + 2.95;
-              const want = clamp(Math.atan2(self.y + 1.8 - (q.y + 1.15), d), AIM_PITCH_MIN, AIM_PITCH_MAX);
-              this.pitch = clamp(lerp(this.pitch, AIM_PITCH_BASE + want, 1 - Math.exp(-10 * dt)), -0.95, 1.2);
-            }
+        const lockedEnt = this.lockId ? this.entities.get(this.lockId) : undefined;
+        if (lockedEnt) {
+          // Sekiro-style hard lock: for as long as the lock holds, the camera continuously frames
+          // the target and the mouse no longer turns the view horizontally. Movement is
+          // camera-relative (see handleInput), so holding left/right now strafes in a circle
+          // around the locked target while up/down closes in or backs away.
+          const desiredYaw = Math.atan2(lockedEnt.last.x - self.x, lockedEnt.last.z - self.z);
+          this.viewYaw = lerpAngle(this.viewYaw, desiredYaw, 1 - Math.exp(-12 * dt));
+          this.lockFrameT = 0;
+          if (gunAiming) {
+            // keep the reticle on the locked target's chest too, so screen centre agrees with the shot
+            const q = lockedEnt.renderSnap;
+            const d = Math.hypot(q.x - self.x, q.z - self.z) + 2.95;
+            const want = clamp(Math.atan2(self.y + 1.8 - (q.y + 1.15), d), AIM_PITCH_MIN, AIM_PITCH_MAX);
+            this.pitch = clamp(lerp(this.pitch, AIM_PITCH_BASE + want, 1 - Math.exp(-10 * dt)), -0.95, 1.2);
           }
         }
-        if (Math.abs(look.dx) > 0.001) {
+        if (Math.abs(look.dx) > 0.001 && !lockedEnt) {
           // Right vector of the camera basis is (-cos yaw, sin yaw), so turning the mouse right
           // (dx > 0) has to *decrease* yaw; "+= dx" turned the view left and felt inverted.
           this.viewYaw -= look.dx * 0.00245 * this.input.lookSens;
@@ -1489,10 +1484,13 @@ export class Game {
         // Close over-the-shoulder rig. Camera and look point share the same shoulder offset, so the
         // view direction stays exactly viewYaw (reticle, movement and attacks all agree).
         // Tight over-the-right-shoulder rig: close enough that footwork and swings fill the frame.
-        const dist = (dead ? 7.6 : malletSwing ? 4.6 : 3.55) * this.camDistScale;
+        // Locked on: ease the camera back onto the centre line (no shoulder offset) and a touch
+        // further out, so the locked target sits in the middle of the frame ahead of the player.
+        this.lockBlend = lerp(this.lockBlend, this.lockId && !dead ? 1 : 0, 1 - Math.exp(-8 * dt));
+        const dist = (dead ? 7.6 : malletSwing ? 4.6 : 3.55 + 0.6 * this.lockBlend) * this.camDistScale;
         if (dead) this.pitch = lerp(this.pitch, 0.62, 1 - Math.exp(-2 * dt));
         const targetY = rs.y + (dead ? 0.85 : 1.5);
-        const shoulder = dead ? 0 : 0.66;
+        const shoulder = dead ? 0 : 0.66 * (1 - this.lockBlend);
         desiredLook.set(rs.x + rx * shoulder, targetY + 0.12, rs.z + rz * shoulder);
         const horiz = dist * Math.cos(this.pitch);
         desiredPos.set(
@@ -1877,12 +1875,13 @@ export class Game {
     while (this.predHist.length > 2 && this.predHist[1].t < t1 - 0.5) this.predHist.shift();
 
     // facing: attacks/dodges/guard square up on the aim (which points at the locked target when there
-    // is one); plain walking turns into the move direction, locked or not — no more forced face-target.
+    // is one); plain walking turns into the move direction. While locked on, the body keeps facing
+    // the target even when strafing (Sekiro-style side-step around the locked foe).
     const aim = this.getAimYaw();
     let wantYaw = last.yaw;
     let yawRate = 12;
     if (state === 'attack' || state === 'dodge') { wantYaw = aim; yawRate = 28; }
-    else if (guard) { wantYaw = aim; yawRate = 22; }
+    else if (guard || this.lockId) { wantYaw = aim; yawRate = 22; }
     else if (state === 'idle' && mag > 0.02) { wantYaw = Math.atan2(this.moveMx, this.moveMz); yawRate = 16; }
     this.predYaw = lerpAngle(this.predYaw, wantYaw, 1 - Math.exp(-yawRate * step));
     return true;

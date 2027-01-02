@@ -18,6 +18,10 @@ const GRAVITY = 26;
 const DEFLECT_WINDOW = 0.3;
 const DEFLECT_WINDOW_SHRUNK = 0.11;
 const DEFLECT_SPAM_RESET = 0.55;
+// Minimum time the guard stays physically up after every press, even if the button is let go at
+// once (Sekiro-like). A tapped block can no longer snap the stance up-down-up to spam deflects:
+// every raise lasts at least this long, and holding the button keeps it up as long as it is held.
+const GUARD_MIN_HOLD = 0.3;
 const BROKEN_DURATION = 3.0;
 // The first seconds of a posture break are a hard stun that nothing can cut short: dodge presses
 // inside this window are queued and come out the instant it closes, cancelling the rest of the
@@ -260,7 +264,7 @@ export function createPlayer({ id, name, isBot = false, ws = null, slot = 0 }) {
     yaw: 0, aimYaw: 0, aimPitch: 0, aimShotYaw: null, lock: false,
     moveX: 0, moveZ: 0, sprint: false,
     hp: 100, maxHp: 100, posture: 0, maxPosture: 100,
-    guard: false, guardHeld: false, guardStart: -10, deflectArmed: false, guardUsed: false,
+    guard: false, guardHeld: false, guardStart: -10, guardMinUntil: 0, deflectArmed: false, guardUsed: false,
     guardTap: 0, guardResetAt: 0, deflectWindow: DEFLECT_WINDOW,
     perilKind: '',
     state: 'idle', actionStart: 0, actionDur: 0, attackKind: 'light', attackStep: 0,
@@ -1718,16 +1722,15 @@ class Room {
       if (p.y > 0.02) speed *= 0.86;
       p.x += nx * speed * dt;
       p.z += nz * speed * dt;
-      if (!p.guard && p.state === 'idle') {
+      if (!p.guard && !p.lock && p.state === 'idle') {
         const targetYaw = Math.atan2(nx, nz);
         p.yaw = lerpAngle(p.yaw, targetYaw, 1 - Math.exp(-16 * dt));
       }
     }
-    // Guarding squares the fighter up on the aim. Lock-on deliberately does NOT: while locked the
-    // client's aim already points at the target, so attacks/dodges/guard still face it, but plain
-    // movement turns the body into the move direction like free movement instead of moon-walking
-    // around the target.
-    if (p.guard) {
+    // Guarding squares the fighter up on the aim — and so does lock-on: while locked the client's
+    // aim points at the target, so strafing circles the target with the body still facing it
+    // (Sekiro-style side-step), instead of turning away into the move direction.
+    if (p.guard || p.lock) {
       p.yaw = lerpAngle(p.yaw, p.aimYaw, 1 - Math.exp(-22 * dt));
     }
   }
@@ -1925,6 +1928,8 @@ class Room {
     // the stance was forced down (hit-stun, a clean hit through a gap, a posture break or a dodge).
     // It resumes as a plain block, not a deflect — only a fresh press arms a deflect window.
     if (!frozen && p.state === 'idle' && p.guardHeld && !p.guard) this.raiseHeldGuard(p, now);
+    // A guard whose button was released inside its minimum hold drops the moment that hold ends.
+    if (!frozen && p.guard && !p.guardHeld && now >= p.guardMinUntil) this.dropGuard(p, now);
 
     if (!frozen && (p.state === 'idle' || p.state === 'heal')) {
       this.inputMove(p, now, dt);
@@ -2214,6 +2219,7 @@ class Room {
         if (now >= p.guardResetAt) p.guardTap = 0;
         p.guard = true;
         p.guardStart = now;
+        p.guardMinUntil = now + GUARD_MIN_HOLD;
         p.guardUsed = false;
         p.deflectWindow = p.guardTap <= 0 ? DEFLECT_WINDOW : p.guardTap === 1 ? DEFLECT_WINDOW_SHRUNK : 0;
         p.deflectArmed = p.deflectWindow > 0;
@@ -2221,14 +2227,23 @@ class Room {
         this.emit({ type: 'guard', id: p.id });
       }
     } else {
-      if (p.guard && !p.guardUsed && p.deflectArmed) {
-        // released with no deflect: bank the tap penalty for the next guard press
-        p.guardTap = Math.min(2, p.guardTap + 1);
-        p.guardResetAt = now + DEFLECT_SPAM_RESET;
-      }
-      p.guard = false;
-      p.deflectArmed = false;
+      // The block never snaps down the instant the button is let go: it stays up for at least
+      // GUARD_MIN_HOLD, then the tick drops it (see the guard check in tickPlayerStep).
+      if (p.guard && now < p.guardMinUntil) return;
+      this.dropGuard(p, now);
     }
+  }
+
+  /** Lower the guard. A raise that is let go without a successful deflect banks the tap penalty
+   *  for the next guard press (shrinking its deflect window). */
+  dropGuard(p, now) {
+    if (p.guard && !p.guardUsed && p.deflectArmed) {
+      // released with no deflect: bank the tap penalty for the next guard press
+      p.guardTap = Math.min(2, p.guardTap + 1);
+      p.guardResetAt = now + DEFLECT_SPAM_RESET;
+    }
+    p.guard = false;
+    p.deflectArmed = false;
   }
 
   /** Bring a still-held guard back up as a plain block (no deflect window) once the fighter is free. */
@@ -3093,7 +3108,7 @@ class Room {
 
     // Deflect-only partner: stands its ground and only ever raises guard to parry incoming swings.
     if (role === 'deflect') {
-      if (b.guard && now >= bot.guardUntil) { b.guard = false; b.deflectArmed = false; }
+      if (b.guard && now >= bot.guardUntil) { b.guard = false; b.guardHeld = false; b.deflectArmed = false; }
       const timeToHit = target.state === 'attack' ? target.hitAt - now : Infinity;
       const threat = target.state === 'attack' && timeToHit > -0.02 && timeToHit < 0.5 && d < 4.6;
       if (!threat) {
@@ -3146,9 +3161,11 @@ class Room {
       }
     }
 
-    // managing held guard from an earlier decision
+    // managing held guard from an earlier decision (guardHeld too, so the bot's key state does
+    // not keep the guard pinned up through raiseHeldGuard after it lets go)
     if (b.guard && now >= bot.guardUntil) {
       b.guard = false;
+      b.guardHeld = false;
       b.deflectArmed = false;
     }
 

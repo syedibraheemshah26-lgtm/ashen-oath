@@ -1,7 +1,7 @@
 // Ashen Oath — client bootstrap: menus, session lifecycle, input focus, chat, UI loop.
 import './styles.css';
 import './menu.css';
-import { Input } from './input';
+import { Input, keyLabel, type BindAction } from './input';
 import { Net, type JoinOpts } from './net';
 import { AudioEngine } from './game/audio';
 import { Game, type QualityId } from './game/Game';
@@ -168,10 +168,38 @@ function openPause(kind: 'released' | 'menu') {
   $('focus-overlay').hidden = false;
 }
 
+// Options from the pause card: the menu's Options sheet opens over the fight without leaving the
+// match. The game keeps running behind it, exactly like the pause card itself.
+function openPauseOptions() {
+  if (!inPlay || overlay !== 'pause') return;
+  cancelCapture();
+  $('focus-overlay').hidden = true;
+  // The HUD sits above the menu, so hide it while the sheet is up: otherwise the vitality bar,
+  // ability strip and floating fighter tags show through and collide with the Options text.
+  $('hud').hidden = true;
+  $('menu').classList.remove('is-hidden');
+  $('menu').classList.add('in-match');
+  setPanel('options');
+  $('menu').scrollTop = 0;
+}
+
+function closePauseOptions() {
+  if (!inPlay) return;
+  cancelCapture();
+  $('menu').classList.add('is-hidden');
+  $('menu').classList.remove('in-match');
+  $('hud').hidden = false;
+  $('focus-overlay').hidden = false;
+}
+
 function resumeGame() {
   if (!inPlay || overlay !== 'pause') return;
+  cancelCapture();
+  $('menu').classList.add('is-hidden');
+  $('menu').classList.remove('in-match');
   overlay = 'none';
   $('focus-overlay').hidden = true;
+  $('hud').hidden = false;
   input.setEnabled(true);
   audio.init();
   audio.sfx('ui', 0);
@@ -259,6 +287,8 @@ function endSession(message?: string) {
   $('focus-overlay').hidden = true;
   $('results-overlay').hidden = true;
   $('connecting').hidden = true;
+  $('menu').classList.remove('in-match');
+  cancelCapture();
   net.leaveRoom();
   game.leaveToMenu();
   hud.leave();
@@ -826,6 +856,74 @@ optQuality.addEventListener('change', () => {
 optShadow.addEventListener('change', applyOptions);
 optInvert.addEventListener('change', applyOptions);
 
+// ── Rebinding (Options → Controls): click a key tile, press the new key ───────
+
+let capturing: { action: BindAction; btn: HTMLButtonElement } | null = null;
+
+function cancelCapture() {
+  if (!capturing) return;
+  const { btn } = capturing;
+  capturing = null;
+  btn.classList.remove('capturing');
+  btn.removeAttribute('aria-pressed');
+  refreshBinds();
+}
+
+function refreshBinds() {
+  document.querySelectorAll<HTMLButtonElement>('.bind-btn').forEach((btn) => {
+    const action = btn.dataset.bind as BindAction | undefined;
+    if (!action) return;
+    const kbd = btn.querySelector('kbd');
+    const label = keyLabel(input.binds[action]);
+    const on = capturing?.action === action;
+    if (kbd) kbd.textContent = on ? '…' : label;
+    btn.setAttribute('aria-label', `${action}: ${label}. Click to rebind`);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.classList.toggle('capturing', on);
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>('.bind-btn').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    const action = btn.dataset.bind as BindAction | undefined;
+    if (!action) return;
+    audio.init();
+    audio.sfx('ui', 0);
+    if (capturing?.btn === btn) { cancelCapture(); return; }
+    cancelCapture();
+    capturing = { action, btn };
+    refreshBinds();
+  });
+});
+
+// Capture phase so the key press that rebinds never also triggers a game hotkey.
+window.addEventListener('keydown', (e) => {
+  if (!capturing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat) return;
+  if (e.code === 'Escape') { audio.sfx('ui', 0); cancelCapture(); return; }
+  const { action } = capturing;
+  capturing = null;
+  input.setBind(action, e.code);
+  refreshBinds();
+  audio.sfx('ui', 0);
+  toast(`${action} → ${keyLabel(e.code)}`, 1200);
+}, true);
+
+$('opt-binds-reset').addEventListener('click', () => {
+  audio.init();
+  audio.sfx('ui', 0);
+  capturing = null;
+  input.resetBinds();
+  refreshBinds();
+  toast('Keys reset to defaults.', 1400);
+});
+
+input.onBindsChange = () => refreshBinds();
+refreshBinds();
+
 // HUD Lock slot: clickable whenever the cursor is free (it is just an indicator while the mouse is captured).
 $('ab-lock').addEventListener('click', () => {
   game.toggleLock();
@@ -1331,6 +1429,14 @@ document.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((card) => {
 });
 
 $('btn-resume').addEventListener('click', resumeGame);
+$('btn-pause-options').addEventListener('click', () => {
+  audio.sfx('ui', 0);
+  openPauseOptions();
+});
+$('opt-back-to-match').addEventListener('click', () => {
+  audio.sfx('ui', 0);
+  closePauseOptions();
+});
 $('btn-leave').addEventListener('click', () => {
   audio.sfx('ui', 0);
   endSession();
@@ -1400,6 +1506,16 @@ window.addEventListener('keydown', (e) => {
       return;
     }
     hud.dismissResults();
+    return;
+  }
+  // Options sheet opened from the pause card: Esc goes back to the pause card, and Enter must
+  // not silently resume the fight while the sheet is up.
+  if (overlay === 'pause' && !$('menu').classList.contains('is-hidden')) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      audio.sfx('ui', 0);
+      closePauseOptions();
+    }
     return;
   }
   if (overlay === 'pause' && e.code === 'Enter') {

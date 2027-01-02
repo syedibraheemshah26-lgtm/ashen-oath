@@ -479,6 +479,27 @@
 #menu .keys-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--m-line-soft); font-size: 10.5px; color: var(--m-dim); min-width: 0; }
 #menu .keys-list kbd { flex: 0 0 52px; height: 20px; padding: 2px 3px; font-size: 8px; }
 #menu .keys-list span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Rebindable key tiles: each kbd sits inside a button that captures the next key press. */
+#menu .bind-keys { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+#menu .bind-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 52px; height: 20px;
+  padding: 0; border: 1px solid var(--m-line); background: transparent; color: var(--m-dim);
+  cursor: pointer; font-family: var(--m-mono); font-size: 8px; letter-spacing: 0.06em;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+#menu .bind-btn kbd { flex: 0 2 auto; height: auto; padding: 0; border: 0; background: none; font-size: 8px; }
+#menu .bind-btn:hover { color: var(--m-bone); border-color: var(--m-bone); }
+#menu .bind-btn.capturing, #menu .bind-btn[aria-pressed="true"] { color: var(--m-ink); background: var(--m-bone); border-color: var(--m-bone); }
+#menu .bind-keys .bind-btn { flex: 0 0 30px; }
+/* In-match Options sheet: reachable from the pause card, and offers a way straight back. */
+#menu .in-match-only { display: none; }
+#menu.in-match .in-match-only { display: flex; margin-bottom: 4px; }
+#menu.in-match .menu-rail, #menu.in-match .menu-footer { display: none; }
+/* With the rail gone the three-column stage drops to two columns (panel + atmosphere): otherwise the
+   panels would slide into the rail's narrow first column and the Options controls would overlap. */
+#menu.in-match .menu-main { grid-template-columns: minmax(0, 1fr) 126px; }
+@media (max-width: 1260px) { #menu.in-match .menu-main { grid-template-columns: minmax(0, 1fr); } }
+#menu.in-match .menu-side { opacity: 0.35; pointer-events: none; }
 
 /* ── atmosphere column (no copy) ─────────────────────────────────────────── */
 #menu .menu-side {

@@ -955,6 +955,163 @@ async function scenarioDesktopAndChat(page) {
   check('leaving after Escape-chat returns to the menu', await page.eval(`__ashen.game.mode === 'menu' && !__t.pause() && document.getElementById('hud').hidden`));
 }
 
+// ── Scenario 3b: controls (rebindable keys + Options from the pause card) ────
+
+async function scenarioControls(page) {
+  section('Controls: rebindable keys on the menu and Options from the pause card');
+
+  // ── Options → Controls on the menu
+  await page.click('.nav-item[data-panel="options"]');
+  await page.waitFor(`(() => { const p = document.querySelector('#menu .menu-panel[data-panel="options"]'); return !!p && !p.hidden; })()`, { timeout: 3000, label: 'options panel' });
+  const tiles = await page.eval(`[...document.querySelectorAll('.bind-btn')].map((b) => b.dataset.bind + '=' + b.querySelector('kbd').textContent)`);
+  const wantTiles = ['forward=W', 'back=S', 'left=A', 'right=D', 'sprint=Shift', 'attack=J', 'guard=K', 'thrust=Q', 'dodge=Ctrl', 'jump=Space', 'heal=R', 'deathblow=F', 'lock=Tab', 'mallet=1', 'pistol=2', 'bazooka=3'];
+  check('Controls lists every rebindable action as a key tile with its default key', wantTiles.every((x) => tiles.includes(x)), tiles);
+
+  // Click a tile → it waits for the next key; pressing U rebinds attack, updates the tile and saves it.
+  await page.click('.bind-btn[data-bind="attack"]');
+  const armed = await page.eval(`({ cap: document.querySelector('.bind-btn[data-bind="attack"]').classList.contains('capturing'), text: document.querySelector('.bind-btn[data-bind="attack"] kbd').textContent, bind: __ashen.input.binds.attack })`);
+  check('clicking a key tile arms it to capture the next key', armed.cap && armed.text === '…' && armed.bind === 'KeyJ', armed);
+  await page.press('KeyU');
+  const rebound = await page.eval(`({ binds: __ashen.input.binds, label: document.querySelector('.bind-btn[data-bind="attack"] kbd').textContent, saved: localStorage.getItem('ashen.binds.v1'), cap: document.querySelectorAll('.bind-btn.capturing').length })`);
+  const saved = rebound.saved ? JSON.parse(rebound.saved) : {};
+  check('pressing U binds attack to U, shows U and saves the layout on this device', rebound.binds.attack === 'KeyU' && rebound.label === 'U' && saved.attack === 'KeyU' && rebound.cap === 0, rebound);
+
+  // A key another action already uses swaps the two actions instead of leaving one key unbound.
+  await page.click('.bind-btn[data-bind="guard"]');
+  await page.press('KeyU');
+  const swapped = await page.eval(`({ binds: __ashen.input.binds, attack: document.querySelector('.bind-btn[data-bind="attack"] kbd').textContent, guard: document.querySelector('.bind-btn[data-bind="guard"] kbd').textContent })`);
+  check('binding a key already in use swaps the two actions (guard ← U, attack ← old guard key K)', swapped.binds.guard === 'KeyU' && swapped.binds.attack === 'KeyK' && swapped.guard === 'U' && swapped.attack === 'K', swapped);
+
+  // Esc cancels a capture: the key and the panel stay as they were.
+  await page.click('.bind-btn[data-bind="heal"]');
+  await page.press('Escape');
+  const cancelled = await page.eval(`({ key: __ashen.input.binds.heal, label: document.querySelector('.bind-btn[data-bind="heal"] kbd').textContent, cap: document.querySelectorAll('.bind-btn.capturing').length, panel: (() => { const p = document.querySelector('#menu .menu-panel[data-panel="options"]'); return !!p && !p.hidden; })(), menuShown: !document.getElementById('menu').classList.contains('is-hidden') })`);
+  check('Esc cancels capture without changing the key or leaving Options', cancelled.key === 'KeyR' && cancelled.label === 'R' && cancelled.cap === 0 && cancelled.panel && cancelled.menuShown, cancelled);
+
+  // Reset keys restores every default and clears the saved layout.
+  await page.click('#opt-binds-reset');
+  const reset = await page.eval(`({ binds: __ashen.input.binds, saved: localStorage.getItem('ashen.binds.v1'), attack: document.querySelector('.bind-btn[data-bind="attack"] kbd').textContent, guard: document.querySelector('.bind-btn[data-bind="guard"] kbd').textContent })`);
+  check('Reset keys restores the defaults and clears the saved layout', reset.binds.attack === 'KeyJ' && reset.binds.guard === 'KeyK' && reset.saved === null && reset.attack === 'J' && reset.guard === 'K', reset);
+
+  // The layout is stored on this device: a reload reads it back (rebind heal, then reload).
+  await page.click('.bind-btn[data-bind="heal"]');
+  await page.press('KeyG');
+  await page.goto(`${BASE}/?manual=1&lite=1`);
+  await page.waitFor(`document.readyState === 'complete' && !!window.__ashen`, { timeout: 90000, label: 'app boot after rebind' });
+  await installHelpers(page);
+  const reloaded = await page.eval(`({ heal: __ashen.input.binds.heal, label: document.querySelector('.bind-btn[data-bind="heal"] kbd').textContent })`);
+  check('a rebind survives a page reload', reloaded.heal === 'KeyG' && reloaded.label === 'G', reloaded);
+  // Put the defaults back for the session checks below.
+  await page.eval(`__ashen.input.resetBinds(); void 0`);
+
+  // ── In a match: the pause card offers Options, and the sheet comes back to the match
+  await page.click('.nav-item[data-panel="lan"]');
+  await sleep(150);
+  // Hold the sparring brothers back while we rebind keys and test Block: a brother's swing landing
+  // mid-action (or whittling down the passive trainee while the pause sheet is open) made these
+  // checks flaky. Same page-side timer as the training scenario so the hold exists the moment we join.
+  await page.eval(`window.__sparHoldTimer = setInterval(() => __t.dbg('sparHold', { hold: true }), 50)`);
+  await enterDesktop(page, 'training');
+  await page.eval(`clearInterval(window.__sparHoldTimer); __t.dbg('sparHold', { hold: true })`);
+  const hudLabel = await page.eval(`({ block: document.querySelector('.ability[data-ab="guard"] span')?.textContent, blockKbd: document.querySelector('.ability[data-ab="guard"] kbd')?.textContent })`);
+  check('the guard ability is labelled Block', hudLabel.block === 'Block', hudLabel);
+
+  await page.eval(`document.exitPointerLock()`);
+  await page.waitFor(`__t.pause()`, { timeout: 4000, label: 'pause card' });
+  const card = await page.eval(`(() => { const b = document.getElementById('btn-pause-options'); const r = b.getBoundingClientRect(); return { text: b.textContent.trim(), shown: !b.hidden && r.width > 0 && r.height > 0, resume: document.getElementById('btn-resume').textContent.trim(), leave: document.getElementById('btn-leave').textContent.trim() }; })()`);
+  check('the pause card offers Options next to Return to the fight / Leave to menu', card.text === 'Options' && card.shown && card.resume === 'Return to the fight' && card.leave === 'Leave to menu', card);
+  await page.screenshot('06-pause-options-card');
+  await page.click('#btn-pause-options');
+  await sleep(200);
+  const sheet = await page.eval(`(() => {
+    const menu = document.getElementById('menu'); const opt = document.querySelector('#menu .menu-panel[data-panel="options"]');
+    const back = document.getElementById('opt-back-to-match');
+    const cs = (el, p) => getComputedStyle(el)[p];
+    return {
+      menuShown: !menu.classList.contains('is-hidden'), inMatch: menu.classList.contains('in-match'),
+      panel: opt.classList.contains('is-active') && !opt.hidden,
+      backShown: cs(back, 'display') !== 'none' && back.getBoundingClientRect().height > 0,
+      rail: cs(menu.querySelector('.menu-rail'), 'display'),
+      card: !document.getElementById('focus-overlay').hidden,
+      results: !document.getElementById('results-overlay').hidden,
+      mode: __ashen.game.mode, ents: __ashen.game.entities.size, enabled: __ashen.input.enabled,
+      hud: document.getElementById('hud').hidden,
+    };
+  })()`);
+  check('Options from the pause card opens the Options sheet over the running match with a way back', sheet.menuShown && sheet.inMatch && sheet.panel && sheet.backShown && sheet.rail === 'none' && !sheet.card && !sheet.results && sheet.mode !== 'menu' && sheet.ents > 0 && sheet.enabled === false && sheet.hud === true, sheet);
+  await page.screenshot('07-pause-options-sheet');
+
+  // Enter must not resume the fight while the sheet is up; Esc goes back to the pause card.
+  await page.press('Enter');
+  await sleep(250);
+  const afterEnter = await page.eval(`({ card: !document.getElementById('focus-overlay').hidden, menuShown: !document.getElementById('menu').classList.contains('is-hidden'), enabled: __ashen.input.enabled })`);
+  check('Enter does not resume the fight while the Options sheet is open', !afterEnter.card && afterEnter.menuShown && afterEnter.enabled === false, afterEnter);
+  await page.press('Escape');
+  await sleep(250);
+  const afterEsc = await page.eval(`({ card: !document.getElementById('focus-overlay').hidden, menuShown: !document.getElementById('menu').classList.contains('is-hidden'), inMatch: document.getElementById('menu').classList.contains('in-match'), enabled: __ashen.input.enabled, mode: __ashen.game.mode, hud: document.getElementById('hud').hidden })`);
+  check('Esc on the Options sheet returns to the pause card without leaving the match', afterEsc.card && !afterEsc.menuShown && !afterEsc.inMatch && afterEsc.enabled === false && afterEsc.mode !== 'menu' && afterEsc.hud === false, afterEsc);
+
+  // The Back to the match button does the same.
+  await page.click('#btn-pause-options');
+  await sleep(200);
+  await page.click('#opt-back-to-match');
+  await sleep(200);
+  const afterBack = await page.eval(`({ card: !document.getElementById('focus-overlay').hidden, menuShown: !document.getElementById('menu').classList.contains('is-hidden'), inMatch: document.getElementById('menu').classList.contains('in-match') })`);
+  check('"Back to the match" on the Options sheet returns to the pause card', afterBack.card && !afterBack.menuShown && !afterBack.inMatch, afterBack);
+
+  // The key can be rebound from inside the match: Options → click attack tile → U, then play with U.
+  await page.click('#btn-pause-options');
+  await sleep(200);
+  await page.click('.bind-btn[data-bind="attack"]');
+  await page.press('KeyU');
+  const inMatchBind = await page.eval(`({ attack: __ashen.input.binds.attack, label: document.querySelector('.bind-btn[data-bind="attack"] kbd').textContent, saved: localStorage.getItem('ashen.binds.v1') })`);
+  check('a key can be rebound from Options inside a match and is saved', inMatchBind.attack === 'KeyU' && inMatchBind.label === 'U' && !!inMatchBind.saved && JSON.parse(inMatchBind.saved).attack === 'KeyU', inMatchBind);
+  await page.click('#opt-back-to-match');
+  await sleep(150);
+  await page.click('#btn-resume');
+  await page.waitFor(`!__t.pause() && __ashen.input.enabled && __ashen.input.locked`, { timeout: 6000, label: 'back in the fight after pause Options' });
+  check('Return to the fight after Options re-captures the mouse', await page.eval(`!__t.pause() && __ashen.input.locked && !!document.pointerLockElement && __ashen.input.enabled`));
+
+  // U now slashes; the old J no longer does.
+  check('the rebound key U performs the light slash', await tryAction(page, 'KeyU', `(s) => s.state === 'attack' && s.kind === 'light'`));
+  let oldKey = false;
+  for (let i = 0; i < 3 && !oldKey; i++) {
+    try { await waitIdle(page, 3000); } catch { continue; }
+    await page.eval(`__t.rec()`);
+    await page.press('KeyJ', { holdMs: 45 });
+    oldKey = await waitSeen(page, `(s) => s.state === 'attack'`, 600);
+  }
+  check('the old attack key J no longer attacks', !oldKey);
+
+  // ── Anti-spam Block: a tapped guard stays up for its minimum hold instead of snapping down
+  let tap = { skip: true };
+  for (let i = 0; i < 4 && tap.skip; i++) {
+    tap = await page.eval(`(async () => {
+      const fire = (type, code) => document.body.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }));
+      const self = () => { const e = __ashen.game.entities.get(__ashen.game.selfId); return e ? e.last : null; };
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      for (let i = 0; i < 60; i++) { const p = self(); if (p && p.state === 'idle' && p.guard === 0) break; await wait(50); }
+      const p0 = self(); if (!p0 || p0.state !== 'idle') return { skip: true };
+      fire('keydown', 'KeyK');
+      await wait(45);
+      fire('keyup', 'KeyK');
+      const t0 = performance.now();
+      let upAt = -1, downAt = -1;
+      for (let i = 0; i < 90; i++) {
+        const p = self(); const t = performance.now() - t0;
+        if (p && p.guard === 1 && upAt < 0) upAt = t;
+        if (upAt >= 0 && p && p.guard === 0) { downAt = t; break; }
+        await wait(15);
+      }
+      return { upAt: Math.round(upAt), downAt: Math.round(downAt) };
+    })()`);
+  }
+  check('a tapped Block stays up for the minimum hold before lowering (no instant snap down)', !tap.skip && tap.upAt >= 0 && tap.downAt > 0 && tap.downAt - tap.upAt >= 170, tap);
+
+  await leaveToMenu(page);
+  check('leaving from the pause card after Options returns to the menu', await page.eval(`__ashen.game.mode === 'menu' && !__t.pause() && document.getElementById('hud').hidden && !document.getElementById('menu').classList.contains('in-match')`));
+}
+
 // ── Scenario 4: FFA (page A) ─────────────────────────────────────────────────
 
 async function scenarioFfa(page) {
@@ -2529,7 +2686,7 @@ try {
   // ASHEN_ONLY=duel,ffa (a development convenience) runs just the named steps; unset runs everything.
   const only = new Set((process.env.ASHEN_ONLY || '').split(',').map((x) => x.trim()).filter(Boolean));
   const want = (name) => only.size === 0 || only.has(name);
-  let pageA = null, pageB = null, pageD = null;
+  let pageA = null, pageB = null, pageC = null, pageD = null;
 
   // Page A drives the menu, training and FFA flows (touch + manual frame driver, no WebGL draws).
   if (want('menu') || want('training') || want('ffa') || want('tricks')) {
@@ -2554,6 +2711,16 @@ try {
     }
   }
 
+  // Page C is a desktop session for the rebindable controls and the pause-card Options sheet.
+  if (want('controls')) {
+    pageC = await openPage(browser, `${BASE}/?manual=1&lite=1`);
+    try {
+      await step('controls scenario', () => scenarioControls(pageC));
+    } finally {
+      await closePage(pageC);
+    }
+  }
+
   // Fresh page for the duel so no state leaks in from the FFA/chat sessions.
   if (want('duel')) {
     pageD = await openPage(browser, `${BASE}/?manual=1&touch=1&lite=1`);
@@ -2569,7 +2736,7 @@ try {
   // ── Console hygiene: no uncaught exceptions on any page.
   section('Runtime hygiene');
   const problems = [];
-  for (const [label, pg] of [['page A', pageA], ['page B', pageB], ['page D', pageD]]) {
+  for (const [label, pg] of [['page A', pageA], ['page B', pageB], ['page C', pageC], ['page D', pageD]]) {
     if (!pg) continue;
     const errs = [...pg.exceptions].filter((e) => !/GL Driver Message|WebGL|SwiftShader/i.test(e));
     if (errs.length) problems.push(`${label}: ${errs.slice(0, 3).join(' | ')}`);

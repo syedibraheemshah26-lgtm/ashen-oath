@@ -320,6 +320,7 @@
                 <span class="panel-kicker">04 / OPTIONS</span>
                 <h2 class="panel-title">Tune the Blade</h2>
               </div>
+              <div class="opt-row in-match-only"><button type="button" class="opt-btn" id="opt-back-to-match">← Back to the match</button></div>
               <div class="opt-grid">
                 <div class="opt-block gfx-block">
                   <span class="opt-label">GRAPHICS</span>
@@ -366,21 +367,25 @@
               <div class="opt-block keys-block">
                 <span class="opt-label">CONTROLS</span>
                 <ul class="keys-list">
-                  <li><kbd>WASD</kbd><span>Move · <kbd>Shift</kbd> sprint</span></li>
+                  <li><span class="bind-keys"><button type="button" class="bind-btn" data-bind="forward" title="Rebind"><kbd>W</kbd></button><button type="button" class="bind-btn" data-bind="left" title="Rebind"><kbd>A</kbd></button><button type="button" class="bind-btn" data-bind="back" title="Rebind"><kbd>S</kbd></button><button type="button" class="bind-btn" data-bind="right" title="Rebind"><kbd>D</kbd></button></span><span>Move · <button type="button" class="bind-btn" data-bind="sprint" title="Rebind"><kbd>Shift</kbd></button> sprint</span></li>
                   <li><kbd>Mouse</kbd><span>Look</span></li>
                   <li><kbd>LMB</kbd><span>Light combo (5 hits) · hold = charged thrust</span></li>
-                  <li><kbd>RMB</kbd><span>Guard · tap just before impact = deflect</span></li>
+                  <li><kbd>RMB</kbd><span>Block · tap just before impact = deflect</span></li>
                   <li><kbd>RMB</kbd>+<kbd>LMB</kbd><span>Combat Art</span></li>
-                  <li><kbd>Q</kbd><span>Thrust — unblockable pierce (deflect or Mikiri Counter)</span></li>
-                  <li><kbd>1 2 3</kbd><span>Sidearms</span></li>
-                  <li><kbd>F</kbd><span>Deathblow (on a posture-broken foe)</span></li>
-                  <li><kbd>Tab</kbd><span>Lock on</span></li>
-                  <li><kbd>Ctrl</kbd><span>Step / roll · forward = Mikiri Counter vs red thrust</span></li>
-                  <li><kbd>Space</kbd><span>Leap · jump a red sweep, <kbd>Space</kbd> again to Head Stomp</span></li>
-                  <li><kbd>R</kbd><span>Heal (drink gourd, 3 sips)</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="attack" title="Rebind"><kbd>J</kbd></button><span>Slash (keyboard)</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="guard" title="Rebind"><kbd>K</kbd></button><span>Block (keyboard) · tap = deflect</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="thrust" title="Rebind"><kbd>Q</kbd></button><span>Thrust — unblockable pierce (deflect or Mikiri Counter)</span></li>
+                  <li><span class="bind-keys"><button type="button" class="bind-btn" data-bind="mallet" title="Rebind"><kbd>1</kbd></button><button type="button" class="bind-btn" data-bind="pistol" title="Rebind"><kbd>2</kbd></button><button type="button" class="bind-btn" data-bind="bazooka" title="Rebind"><kbd>3</kbd></button></span><span>Sidearms</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="deathblow" title="Rebind"><kbd>F</kbd></button><span>Deathblow (on a posture-broken foe)</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="lock" title="Rebind"><kbd>Tab</kbd></button><span>Lock on</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="dodge" title="Rebind"><kbd>Ctrl</kbd></button><span>Step / roll · forward = Mikiri Counter vs red thrust</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="jump" title="Rebind"><kbd>Space</kbd></button><span>Leap · jump a red sweep, jump again to Head Stomp</span></li>
+                  <li><button type="button" class="bind-btn" data-bind="heal" title="Rebind"><kbd>R</kbd></button><span>Heal (drink gourd, 3 sips)</span></li>
                   <li><kbd>M</kbd><span>Mute</span></li>
                   <li><kbd>Esc</kbd><span>Release mouse</span></li>
                 </ul>
+                <div class="opt-row"><button type="button" class="opt-btn" id="opt-binds-reset">Reset keys</button></div>
+                <p class="opt-note">Click any key tile, then press the key you want to use instead (Esc cancels). Click a lit tile again to cancel. Saved on this device.</p>
               </div>
             </div>
           </div>
@@ -473,7 +478,7 @@
         <!-- bottom abilities -->
         <div class="ability-bar" id="ability-bar">
           <div class="ability" data-ab="light"><kbd>LMB</kbd><div class="ab-icon slash"><i></i></div><span>Slash</span></div>
-          <div class="ability" data-ab="guard"><kbd>RMB</kbd><div class="ab-icon guard"><i></i></div><span>Deflect</span></div>
+          <div class="ability" data-ab="guard"><kbd>RMB</kbd><div class="ab-icon guard"><i></i></div><span>Block</span></div>
           <div class="ability" data-ab="heavy"><kbd>Q</kbd><div class="ab-icon heavy"><i></i></div><span>Thrust</span></div>
           <div class="ability sidearm" data-ab="mallet" hidden><kbd>1</kbd><div class="ab-icon side-mallet"><i></i><b class="cool" id="cool-mallet"></b></div><span>Mallet</span></div>
           <div class="ability sidearm" data-ab="pistol" hidden><kbd>2</kbd><div class="ab-icon side-pistol"><i></i><b class="cool" id="cool-pistol"></b></div><span>Flintlock</span></div>
@@ -506,6 +511,7 @@
           <p id="focus-text">Click below to capture the mouse and return to the courtyard. The duel continues while this is open.</p>
           <div class="overlay-actions">
             <button class="btn primary" id="btn-resume">Return to the fight</button>
+            <button class="btn ghost" id="btn-pause-options">Options</button>
             <button class="btn ghost" id="btn-leave">Leave to menu</button>
           </div>
         </div>

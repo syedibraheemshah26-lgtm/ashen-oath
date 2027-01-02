@@ -1345,8 +1345,9 @@ const K_RESURRECT: ClipDef = {
 // ─────────────────────────────────────────────────────────────────────────────
 // Registry: bake every clip once per skeleton (cached on the asset).
 // The real Sekiro clips retargeted onto the voxel rig (sekiroClips.ts) take the place of the
-// procedural clip with the same name (idle, guard, gait, dodges, parry, light 1-5, heavy,
-// thrust, combat art, aerial, guard-walk, deathblow); whatever they do not cover (block, hit,
+// procedural clip with the same name (idle, guard, gait, dodges, parry, light 1-5, combat art,
+// aerial, guard-walk, deathblow) EXCEPT K_Heavy and K_Thrust, which keep their authored version;
+// whatever they do not cover (block, hit,
 // broken, backstep, air/jump/land, death, heal, resurrect) stays procedural.
 // ─────────────────────────────────────────────────────────────────────────────
 const PROCEDURAL_CLIPS: ClipDef[] = [
@@ -1359,9 +1360,18 @@ const PROCEDURAL_CLIPS: ClipDef[] = [
   K_DEATHBLOW, K_DEATH, K_HEAL, K_RESURRECT,
 ];
 
+/** Clips whose authored procedural version is kept even though sekiroClips.ts has an entry:
+ *  the retargeted heavy cleave / charged thrust swung the whole body sideways (profile to the
+ *  target, blade sweeping across instead of stabbing forward), so the authored two-handed IK
+ *  versions (body square to +Z, blade forward / down-forward at the hit) play instead. */
+const KEEP_AUTHORED = new Set(['K_Heavy', 'K_Thrust']);
+
 const ALL_CLIPS: ClipDef[] = (() => {
   const byName = new Map<string, ClipDef>(PROCEDURAL_CLIPS.map((c) => [c.name, c]));
-  for (const c of SEKIRO_CLIPS) byName.set(c.name, c); // same name = replaces the procedural clip
+  for (const c of SEKIRO_CLIPS) {
+    if (KEEP_AUTHORED.has(c.name)) continue;
+    byName.set(c.name, c); // same name = replaces the procedural clip
+  }
   return [...byName.values()];
 })();
 
