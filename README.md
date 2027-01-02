@@ -173,7 +173,7 @@ PORT=5200 HOST=0.0.0.0 npm run dev
 | Block (hold) · tap just before impact = deflect | `RMB` / `K` | BLOCK (arms the deflect on press, then holds the block) |
 | Step / dodge | `Ctrl` / `C` | STEP button |
 | Leap | `Space` | LEAP button |
-| Lock on / cycle target (hard lock: the camera keeps the target framed, left/right orbits, up/down closes in or backs off, your body faces the target while strafing) | `Tab` | LOCK chip |
+| Lock on / cycle target (camera lock: the camera keeps the target framed, left/right orbits, up/down closes in or backs off; your fighter turns freely with movement, and swings, guard and shots still aim at the locked target) | `Tab` | LOCK chip |
 | Deathblow (on a Broken foe in front of you) | `F` (or a tap on attack while it reads EXECUTE) | tap ATTACK while it reads EXECUTE |
 | Drink gourd | `R` | GOURD chip |
 | Sidearm — Squeaky Mallet | `1` | MALLET chip |
@@ -239,9 +239,11 @@ where you can return to the fight, open Options, or leave to the main menu.
   foe is *Broken* for about two seconds: a pulsing crimson **deathblow dot** appears over their head wherever
   they are on screen, and once you are close and facing them the attack prompt reads EXECUTE. Press `F` (or tap
   attack while it reads EXECUTE) for a deathblow — a piercing two-handed thrust that takes half a vitality bar.
-- **Lock on to hold your facing.** Press `Tab` to lock onto the nearest foe: you square up toward them and
-  strafe around them instead of turning your back to run. While locked, a flintlock or bazooka shot is aimed
-  at the locked target's chest (with a little lead on a moving target) instead of the crosshair.
+- **Lock on to keep the camera on a foe.** Press `Tab` to lock onto the nearest foe: the camera stays
+  locked on them while you move freely — left/right orbits them, up/down closes in or backs away, and your
+  fighter turns into whichever way you run, so you can back off with your back to them. Swings and guard
+  still square up on the locked target, and a flintlock or bazooka shot is aimed at their chest (with a
+  little lead on a moving target) instead of the crosshair.
 - **Never swing blind.** The light string is five hits — four cuts ending in a spinning finisher — each with
   its own lunge and animation. A press at any point of a swing fills a one-slot buffer: the next strike starts
   the moment the current animation ends (animation-locked pacing), and each clip's last pose is the next
@@ -323,7 +325,7 @@ the aim yaw) and follows the same interpolated position the fighter is drawn at.
 every fighter — yours included — is drawn 40 ms in the past, blended between the last two snapshots, so motion
 glides instead of stepping, and respawns snap rather than sliding across the arena. Your own movement is
 **predicted locally**: walking, sprinting, guard, heal, attack lunges, dodge slides and facing all move the
-instant you press a key (lock-on squares your facing up onto the target while you strafe), and the prediction
+instant you press a key (while locked on, the camera stays on the target and attacks, guard and dodges still aim at them), and the prediction
 is reconciled with the server's snapshots by absorbing the small disagreement smoothly and snapping only when
 it grows large (respawn, refused action). Clean hits, deflects and
 deathblows add a short local **hit-stop** (the world drops to 8 % speed for 0.04–0.14 s). Camera shake is

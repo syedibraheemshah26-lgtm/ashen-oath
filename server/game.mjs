@@ -1724,15 +1724,16 @@ class Room {
       if (p.y > 0.02) speed *= 0.86;
       p.x += nx * speed * dt;
       p.z += nz * speed * dt;
-      if (!p.guard && !p.lock && p.state === 'idle') {
+      if (!p.guard && p.state === 'idle') {
         const targetYaw = Math.atan2(nx, nz);
         p.yaw = lerpAngle(p.yaw, targetYaw, 1 - Math.exp(-16 * dt));
       }
     }
-    // Guarding squares the fighter up on the aim — and so does lock-on: while locked the client's
-    // aim points at the target, so strafing circles the target with the body still facing it
-    // (Sekiro-style side-step), instead of turning away into the move direction.
-    if (p.guard || p.lock) {
+    // Guarding squares the fighter up on the aim. Lock-on no longer turns the body: the camera
+    // stays locked on the target (client-side) while the fighter turns into the move direction —
+    // walking or sprinting away keeps your back to the foe. Swings and shots still aim at the
+    // locked target (their aim yaw is the target direction) and a held guard still faces it.
+    if (p.guard) {
       p.yaw = lerpAngle(p.yaw, p.aimYaw, 1 - Math.exp(-22 * dt));
     }
   }

@@ -1451,8 +1451,9 @@ export class Game {
         if (lockedEnt) {
           // Sekiro-style hard lock: for as long as the lock holds, the camera continuously frames
           // the target and the mouse no longer turns the view horizontally. Movement is
-          // camera-relative (see handleInput), so holding left/right now strafes in a circle
-          // around the locked target while up/down closes in or backs away.
+          // camera-relative (see handleInput), so holding left/right circles the locked target
+          // while up/down closes in or backs away — the body turns into the move direction, the
+          // camera stays on the foe.
           const desiredYaw = Math.atan2(lockedEnt.last.x - self.x, lockedEnt.last.z - self.z);
           this.viewYaw = lerpAngle(this.viewYaw, desiredYaw, 1 - Math.exp(-12 * dt));
           this.lockFrameT = 0;
@@ -1875,13 +1876,13 @@ export class Game {
     while (this.predHist.length > 2 && this.predHist[1].t < t1 - 0.5) this.predHist.shift();
 
     // facing: attacks/dodges/guard square up on the aim (which points at the locked target when there
-    // is one); plain walking turns into the move direction. While locked on, the body keeps facing
-    // the target even when strafing (Sekiro-style side-step around the locked foe).
+    // is one); plain walking turns into the move direction. Lock-on only owns the camera: the body
+    // still turns into the move direction, so you can circle or run away with your back to the foe.
     const aim = this.getAimYaw();
     let wantYaw = last.yaw;
     let yawRate = 12;
     if (state === 'attack' || state === 'dodge') { wantYaw = aim; yawRate = 28; }
-    else if (guard || this.lockId) { wantYaw = aim; yawRate = 22; }
+    else if (guard) { wantYaw = aim; yawRate = 22; }
     else if (state === 'idle' && mag > 0.02) { wantYaw = Math.atan2(this.moveMx, this.moveMz); yawRate = 16; }
     this.predYaw = lerpAngle(this.predYaw, wantYaw, 1 - Math.exp(-yawRate * step));
     return true;
