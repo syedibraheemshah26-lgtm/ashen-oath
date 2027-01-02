@@ -799,9 +799,10 @@ body.touch.board-open #touch-top { right: calc(198px + env(safe-area-inset-right
   width: 62px; height: 62px; border: none; border-radius: 0; clip-path: var(--px-circle);
   background: radial-gradient(circle at 35% 28%, rgba(50, 54, 80, 0.92), rgba(10, 12, 22, 0.9)); color: #f1eadc;
   font-family: inherit; font-size: 9px; font-weight: 800; letter-spacing: 0.1em; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); user-select: none;
+  transform: var(--tb-tf, translate(0px, 0px));
 }
 .tbtn small { font-size: 6.5px; letter-spacing: 0.08em; color: rgba(255, 255, 255, 0.48); font-weight: 700; }
-.tbtn.down { transform: scale(0.92); background: radial-gradient(circle at 35% 28%, rgba(150, 40, 44, 0.95), rgba(40, 10, 14, 0.94)); box-shadow: inset 0 0 0 2px var(--red-bright); }
+.tbtn.down { transform: var(--tb-tf, translate(0px, 0px)) scale(0.92); background: radial-gradient(circle at 35% 28%, rgba(150, 40, 44, 0.95), rgba(40, 10, 14, 0.94)); box-shadow: inset 0 0 0 2px var(--red-bright); }
 .tb-slash { right: 0; bottom: 0; width: 96px; height: 96px; font-size: 12px; box-shadow: inset 0 0 0 2px rgba(224, 42, 52, 0.65); background: radial-gradient(circle at 35% 28%, rgba(96, 24, 26, 0.94), rgba(14, 10, 16, 0.92)); }
 .tb-slash .tb-s { font-size: 6.5px; letter-spacing: 0.06em; }
 .tb-slash .tb-l-exec, .tb-slash .tb-s-exec { display: none; }
@@ -815,7 +816,7 @@ body.exec-ready .tb-slash .tb-l-exec, body.exec-ready .tb-slash .tb-s-exec { dis
 .tb-jump { right: 28px; bottom: 108px; width: 54px; height: 54px; font-size: 8px; }
 /* LOCK: a round button directly above LEAP, part of the same movable/scalable cluster */
 .tbtn.tb-lock { right: 31px; bottom: 168px; width: 48px; height: 48px; font-size: 8px; box-shadow: inset 0 0 0 1px rgba(224, 42, 52, 0.55); color: #f3dcd6; }
-.tbtn.tb-lock.down { transform: scale(0.92); }
+.tbtn.tb-lock.down { transform: var(--tb-tf, translate(0px, 0px)) scale(0.92); }
 .tbtn.tb-lock.on { background: radial-gradient(circle at 35% 28%, rgba(124, 26, 34, 0.95), rgba(44, 10, 14, 0.92)); box-shadow: inset 0 0 0 2px var(--red-bright); color: var(--red-bright); filter: drop-shadow(0 0 8px rgba(224, 42, 52, 0.55)); }
 
 /* touch: keep the top-right clear for the board pill + item strip; park MENU above the joystick */

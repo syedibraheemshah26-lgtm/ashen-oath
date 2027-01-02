@@ -355,14 +355,24 @@
               </div>
                 <div class="opt-block touch-block">
                   <span class="opt-label">TOUCH CONTROLS</span>
+                  <div class="touch-preview" id="touch-preview" aria-label="Arena preview with the touch controls — drag them to where your thumbs rest">
+                    <div class="tp-arena" aria-hidden="true"></div>
+                    <div class="tp-pad tp-joy" data-tp="joy" role="button" tabindex="0" aria-label="Move joystick"><span>JOY</span></div>
+                    <div class="tp-pad tp-lock" data-tp="lock" role="button" tabindex="0" aria-label="Move Lock on"><span>LOCK</span></div>
+                    <div class="tp-pad tp-step" data-tp="step" role="button" tabindex="0" aria-label="Move Step"><span>STEP</span></div>
+                    <div class="tp-pad tp-leap" data-tp="leap" role="button" tabindex="0" aria-label="Move Leap"><span>LEAP</span></div>
+                    <div class="tp-pad tp-block" data-tp="block" role="button" tabindex="0" aria-label="Move Block"><span>BLOCK</span></div>
+                    <div class="tp-pad tp-slash" data-tp="slash" role="button" tabindex="0" aria-label="Move Slash"><span>SLASH</span></div>
+                    <span class="tp-hint" aria-hidden="true">DRAG TO ARRANGE · THEN SAVE</span>
+                  </div>
                   <div class="opt-line"><label for="opt-joy-size">Joystick size</label><input type="range" id="opt-joy-size" min="90" max="190" step="2" value="132" /><output id="opt-joy-size-val">132px</output></div>
                   <div class="opt-line"><label for="opt-joy-x">Joystick from left</label><input type="range" id="opt-joy-x" min="4" max="180" step="2" value="20" /><output id="opt-joy-x-val">20px</output></div>
                   <div class="opt-line"><label for="opt-joy-y">Joystick from bottom</label><input type="range" id="opt-joy-y" min="4" max="180" step="2" value="24" /><output id="opt-joy-y-val">24px</output></div>
                   <div class="opt-line"><label for="opt-tbtn-scale">Action buttons size</label><input type="range" id="opt-tbtn-scale" min="70" max="140" step="2" value="100" /><output id="opt-tbtn-scale-val">100%</output></div>
                   <div class="opt-line"><label for="opt-tbtn-x">Buttons from right</label><input type="range" id="opt-tbtn-x" min="4" max="180" step="2" value="14" /><output id="opt-tbtn-x-val">14px</output></div>
                   <div class="opt-line"><label for="opt-tbtn-y">Buttons from bottom</label><input type="range" id="opt-tbtn-y" min="4" max="200" step="2" value="16" /><output id="opt-tbtn-y-val">16px</output></div>
-                  <div class="opt-row touch-reset-row"><button type="button" class="opt-btn" id="opt-touch-reset">Reset touch layout</button></div>
-                  <p class="opt-note">Move and resize the joystick and the blade buttons until they sit under your thumbs. Saved on this device.</p>
+                  <div class="opt-row touch-reset-row"><button type="button" class="opt-btn" id="opt-touch-save">Save layout</button><button type="button" class="opt-btn" id="opt-touch-reset">Reset touch layout</button></div>
+                  <p class="opt-note" id="opt-touch-note">Drag the buttons on the arena preview to where your thumbs rest, then Save. Sliders below adjust size; everything is saved on this device.</p>
                 </div>
               <div class="opt-block keys-block">
                 <span class="opt-label">CONTROLS</span>

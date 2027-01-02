@@ -327,7 +327,9 @@ export class GameServer {
     this.duelRounds = 1; // duel series length: 1 = single duel, 3 = best of 3, 5 = best of 5
     // Test hooks (scripts/smoke.mjs): only active when the server is started with `--test`
     // or ASHEN_TEST=1. They fast-forward a match (score / vitality) — never touch the UI.
-    this.testMode = process.argv.includes('--test') || process.env.ASHEN_TEST === '1';
+    // The same simulation also runs inside the phone app's host worker (a browser Worker), where
+    // Node's `process` does not exist — test hooks simply stay off there.
+    this.testMode = typeof process !== 'undefined' && (process.argv.includes('--test') || process.env.ASHEN_TEST === '1');
     this.rooms.set('ffa', new Room(this, 'ffa', 'ffa'));
     this.rooms.set('duel', new Room(this, 'duel', 'duel'));
     // LAN wait-rooms: no bots and no match until at least two humans have joined. They are kept

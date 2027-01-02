@@ -55,6 +55,29 @@ export class Net {
   duelRounds = 1;
   /** Remote LAN host ('host:port') chosen in the Join-server panel; null = the server this page was loaded from. */
   private serverTarget: string | null = null;
+  /** Loopback address ('host:port') of the in-app server started by the phone shell; null elsewhere. */
+  private localHost: string | null = null;
+
+  /**
+   * Tell the client where this device's own in-app server listens (phone shell). Used for the
+   * socket and /api/* whenever no remote host is selected.
+   */
+  setLocalHost(host: string | null) {
+    const next = host && host.trim() ? host.trim() : null;
+    if (next === this.localHost) return;
+    this.localHost = next;
+    if (this.serverTarget) return; // a remote host is selected; the local one is not in use
+    const ws = this.ws;
+    this.ws = null;
+    this.joined = false;
+    this.failPending('Switched server.');
+    if (this.pingTimer !== null) { clearInterval(this.pingTimer); this.pingTimer = null; }
+    if (ws) {
+      try { ws.onclose = null; ws.onmessage = null; ws.onopen = null; ws.close(); } catch {}
+    }
+    this.fireClose(true);
+    if (this.lobbyWanted) this.ensureSocket();
+  }
 
   /**
    * Point the lobby socket (and the `/api/*` fetches) at another machine's server, or back at the
@@ -80,14 +103,21 @@ export class Net {
   /** The host this client is joined to (null while hosting locally). */
   get remoteHost(): string | null { return this.serverTarget; }
 
+  /** The host currently in use for HTTP + socket: remote choice, else the phone's in-app server, else same-origin. */
+  private activeHost(): string | null {
+    return this.serverTarget ?? this.localHost;
+  }
+
   /** Absolute URL for a server endpoint on the active host (relative stays same-origin when hosting locally). */
   http(path: string): string {
-    return this.serverTarget ? `http://${this.serverTarget}${path}` : path;
+    const t = this.activeHost();
+    return t ? `http://${t}${path}` : path;
   }
 
   /** WebSocket URL for the active host. */
   wsUrl(): string {
-    if (this.serverTarget) return `ws://${this.serverTarget}/ws`;
+    const t = this.activeHost();
+    if (t) return `ws://${t}/ws`;
     return Net.url();
   }
 

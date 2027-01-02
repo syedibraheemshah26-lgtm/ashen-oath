@@ -97,6 +97,22 @@ npm run dist    # build the web bundle + release/Ashen-Oath-Portable.exe (store 
 The desktop build uses the same graphics settings; on a machine without GPU acceleration leave Quality on
 **Auto** (it falls back to Low).
 
+### Android app (APK)
+
+`Ashen-Oath.apk` is a complete standalone game, not a remote control for a PC: the phone app runs the same
+server inside itself (a native HTTP/WebSocket server over the bundled game files, with the game simulation in a
+background worker). **Training works with no PC at all**, and the phone can host a LAN game like the desktop exe:
+
+- Open the app and pick **Start New Server** (the default) — the server card shows "Online — hosting on this
+  phone", the port (5199, or the next free one if that is taken) and the address friends open.
+- Friends on the same Wi-Fi — other phones, a tablet, a desktop browser or the exe's Join panel — enter the
+  phone's address (for example `http://192.168.1.20:5199`) in their browser or **Join a server**, and land in
+  the same rooms.
+- **Join a server** on the phone works the same way in reverse: type a PC's or another phone's address. The
+  address is remembered. If the in-app server ever fails to start, the app falls back to join-only mode.
+
+To build it locally: `npm run dist:apk` (`vite build` → `cap sync android` → Gradle release APK).
+
 ### Browser / development server
 
 Requires Node.js 20 or newer.
@@ -187,6 +203,12 @@ action already uses swaps the two instead of leaving one unbound; `Esc` cancels 
 **Reset keys** restores the defaults. The same Options panel is also reachable in the middle of a match — the
 pause card offers **Options** next to *Return to the fight* / *Leave to menu*, and **Back to the match** (or `Esc`)
 returns to the pause card.
+
+**Touch layout editor.** On phones, Options → Touch controls shows a preview of the arena with the touch
+controls drawn on it — the joystick, SLASH, BLOCK, STEP, LEAP and LOCK. Drag any control to where your thumb
+rests and press **Save layout**: the in-game touch controls move to those spots (the sprint pad follows the
+joystick), and the layout is stored on the device. The sliders still resize the joystick and action buttons,
+**Reset touch layout** restores the standard arrangement, and saving is per device.
 
 The browser captures the mouse while you fight. Pressing `Esc` (or the MENU button) opens the pause card,
 where you can return to the fight, open Options, or leave to the main menu.
@@ -472,4 +494,4 @@ public/models/voxel-ronin-samurai.glb  Bundled voxel samurai model (CC BY 4.0, s
 ## Roadmap
 
 - The story campaign ("New Game") — the five sealed chapters on the menu.
-- Desktop wrapper (`.exe`) and Android APK packaging come after the browser game is stable.
+- Android APK: the app hosts its own LAN server (see *Android app (APK)*), so it plays standalone as well as online.

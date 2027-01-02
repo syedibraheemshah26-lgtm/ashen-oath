@@ -10,6 +10,7 @@ import { Hud, toast } from './ui';
 import { SIDEARMS } from './weapons';
 import { mapName, normalizeMap } from './game/maps';
 import { APP_VERSION, startUpdater } from './update';
+import { isNativeShell, nativeHost, startNativeHost } from './host/nativeHost';
 import type { Difficulty, LobbyRoom, Mode, SidearmId, SnapMsg, TrainVariant, WelcomeMsg } from './types';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -110,16 +111,22 @@ window.addEventListener('keydown', unlockAudio, { once: true });
 // ── Server info (LAN address + health pill) ──────────────────────────────────
 
 const isLocalhost = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname);
-/** True inside the Capacitor app shell (phone APK): the game is bundled locally, so there is no server on this device. */
-const isNativeApp = !!(window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor?.isNativePlatform?.();
+/** True inside the Capacitor app shell (phone APK): the game is bundled locally and the app hosts its own server. */
+const isNativeApp = isNativeShell;
+
+/** The address this device hosts on, for the "friends open this" line (phone: LAN IP + in-app port). */
+function localOrigin(): string {
+  if (isNativeApp) return nativeHost.lan[0] ?? (nativeHost.port ? `http://localhost:${nativeHost.port}` : location.origin);
+  return location.origin;
+}
 
 /** Ask the local server for its LAN address and update the address line + pill. */
 function refreshLocalUrl() {
-  $('lan-url').textContent = location.origin;
-  fetch('/api/health')
+  $('lan-url').textContent = localOrigin();
+  fetch(net.http('/api/health'))
     .then((r) => (r.ok ? r.json() : Promise.reject(new Error('offline'))))
     .then((data: { lan?: string[] }) => {
-      if (isLocalhost && Array.isArray(data.lan) && data.lan.length) {
+      if ((isLocalhost || isNativeApp) && Array.isArray(data.lan) && data.lan.length) {
         $('lan-url').textContent = data.lan[0];
         $('lan-url').title = 'Friends on the same Wi-Fi open this address';
       }
@@ -416,8 +423,21 @@ net.onOpen(() => { lobbyOnline = true; renderArmory(); renderRes(); renderMatchS
 net.onClose(() => { lobbyOnline = false; renderArmory(); renderRes(); renderMatchSettings(); });
 net.onArsenal(() => { lobbyOnline = true; renderArmory(); });
 renderArmory();
-// The phone app has no local server: it waits for a host address in the LAN panel instead of dialling localhost.
-if (!isNativeApp) net.openLobby();
+// The phone app hosts its own server (native HTTP/WebSocket server + simulation worker), so
+// Training works with no PC and friends on the same Wi-Fi can join this phone. The phone's own
+// client dials the loopback address of that in-app server.
+if (isNativeApp) {
+  void startNativeHost().then((ok) => {
+    if (!ok) { phoneJoinOnly(); return; }
+    net.setLocalHost(nativeHost.host);
+    setPill('LOCAL SERVER');
+    net.openLobby();
+    refreshLocalUrl();
+    void refreshServerDetails();
+  });
+} else {
+  net.openLobby();
+}
 
 // ── Resurrections (lobby-wide Sekiro-style charges, 0..3) ─────────────────────
 // Shared like the arena and armory: whoever changes it changes it for the whole lobby, and
@@ -839,12 +859,153 @@ for (const k of touchKeys) {
 }
 $('opt-touch-reset').addEventListener('click', () => {
   touchLayout = {};
+  tpSaved = {};
+  tpDraft = { ...TP_DEFAULT };
+  drawTouchPreview();
+  try { localStorage.removeItem(TP_KEY); } catch { /* ignore */ }
   saveTouchLayout();
+  applyTouchPositions();
   toast('Touch layout reset.', 1400);
 });
-window.addEventListener('resize', () => syncTouchSliders());
+window.addEventListener('resize', () => { syncTouchSliders(); drawTouchPreview(); });
 writeTouchVars();
 syncTouchSliders();
+
+// ── Touch layout editor: drag the preview controls on the arena, then Save ───
+// Positions are fractions of the preview box (centre of each control), stored on the device
+// and applied to the in-game touch layer as percentages of the screen.
+type TpId = 'joy' | 'lock' | 'step' | 'leap' | 'block' | 'slash';
+const TP_KEY = 'ashen-oath-touchpos.v1';
+const TP_IDS: TpId[] = ['joy', 'lock', 'step', 'leap', 'block', 'slash'];
+const TP_DEFAULT: Record<TpId, { x: number; y: number }> = {
+  joy: { x: 0.14, y: 0.8 }, lock: { x: 0.86, y: 0.48 }, step: { x: 0.7, y: 0.66 },
+  leap: { x: 0.86, y: 0.62 }, block: { x: 0.72, y: 0.84 }, slash: { x: 0.9, y: 0.82 },
+};
+const TP_REAL: Record<TpId, string> = {
+  joy: '#joy', lock: '.tb-lock', step: '.tb-step', leap: '.tb-jump', block: '.tb-defend', slash: '.tb-slash',
+};
+let tpSaved: Partial<Record<TpId, { x: number; y: number }>> = {};
+let tpDraft: Record<TpId, { x: number; y: number }> = { ...TP_DEFAULT };
+try {
+  const raw = JSON.parse(localStorage.getItem(TP_KEY) || '{}') as Record<string, unknown>;
+  for (const id of TP_IDS) {
+    const v = raw?.[id] as { x?: unknown; y?: unknown } | undefined;
+    const x = Number(v?.x), y = Number(v?.y);
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      const c = { x: Math.min(0.97, Math.max(0.03, x)), y: Math.min(0.94, Math.max(0.06, y)) };
+      tpSaved[id] = c;
+      tpDraft[id] = c;
+    }
+  }
+} catch { tpSaved = {}; }
+
+const tpPreview = $('touch-preview');
+const tpChips = new Map<TpId, HTMLElement>();
+tpPreview.querySelectorAll<HTMLElement>('.tp-pad').forEach((el) => {
+  const id = el.dataset.tp as TpId;
+  if (TP_IDS.includes(id)) tpChips.set(id, el);
+});
+
+function drawTouchPreview() {
+  for (const id of TP_IDS) {
+    const el = tpChips.get(id);
+    const p = tpDraft[id];
+    if (el) { el.style.left = `${(p.x * 100).toFixed(2)}%`; el.style.top = `${(p.y * 100).toFixed(2)}%`; }
+  }
+}
+
+function applyTouchPositions() {
+  const cluster = document.querySelector<HTMLElement>('#touch-buttons');
+  const pad = document.querySelector<HTMLElement>('#sprint-pad');
+  const active = TP_IDS.some((id) => tpSaved[id]);
+  if (!active) {
+    // Back to the stylesheet layout: drop every inline override.
+    for (const id of TP_IDS) {
+      const el = document.querySelector<HTMLElement>(TP_REAL[id]);
+      if (!el) continue;
+      for (const prop of ['left', 'top', 'right', 'bottom', 'transform']) el.style.removeProperty(prop);
+      el.style.removeProperty('--tb-tf');
+    }
+    if (cluster) for (const prop of ['left', 'top', 'right', 'bottom', 'width', 'height', 'transform']) cluster.style.removeProperty(prop);
+    if (pad) for (const prop of ['left', 'top', 'right', 'bottom', 'transform']) pad.style.removeProperty(prop);
+    return;
+  }
+  const pos = (id: TpId) => tpSaved[id] ?? TP_DEFAULT[id];
+  if (cluster) {
+    // Let the combat buttons sit anywhere: stretch their wrapper over the whole touch layer.
+    cluster.style.setProperty('left', '0px', 'important');
+    cluster.style.setProperty('top', '0px', 'important');
+    cluster.style.setProperty('right', '0px', 'important');
+    cluster.style.setProperty('bottom', '0px', 'important');
+    cluster.style.setProperty('width', '100%', 'important');
+    cluster.style.setProperty('height', '100%', 'important');
+    cluster.style.setProperty('transform', 'none', 'important');
+  }
+  for (const id of TP_IDS) {
+    const el = document.querySelector<HTMLElement>(TP_REAL[id]);
+    if (!el) continue;
+    const p = pos(id);
+    el.style.setProperty('left', `${(p.x * 100).toFixed(2)}%`, 'important');
+    el.style.setProperty('top', `${(p.y * 100).toFixed(2)}%`, 'important');
+    el.style.setProperty('right', 'auto', 'important');
+    el.style.setProperty('bottom', 'auto', 'important');
+    if (id === 'joy') {
+      el.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
+    } else {
+      // Compose with the stylesheet: base centre + the action-button size slider.
+      el.style.setProperty('--tb-tf', 'translate(-50%, -50%) scale(var(--tbtn-scale, 1))');
+    }
+  }
+  if (pad) {
+    const j = pos('joy');
+    pad.style.setProperty('left', `${(j.x * 100).toFixed(2)}%`, 'important');
+    pad.style.setProperty('top', `calc(${(j.y * 100).toFixed(2)}% - (var(--joy-size, 132px) / 2 + 22px))`, 'important');
+    pad.style.setProperty('right', 'auto', 'important');
+    pad.style.setProperty('bottom', 'auto', 'important');
+    pad.style.setProperty('transform', 'translate(-50%, -50%)', 'important');
+  }
+}
+
+let tpDrag: { id: TpId; el: HTMLElement; pid: number } | null = null;
+for (const [id, el] of tpChips) {
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    audio.init();
+    tpDrag = { id, el, pid: e.pointerId };
+    el.classList.add('dragging');
+    try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!tpDrag || tpDrag.pid !== e.pointerId || tpDrag.id !== id) return;
+    const r = tpPreview.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    tpDraft[id] = {
+      x: Math.min(0.97, Math.max(0.03, (e.clientX - r.left) / r.width)),
+      y: Math.min(0.94, Math.max(0.06, (e.clientY - r.top) / r.height)),
+    };
+    drawTouchPreview();
+  });
+  const endTpDrag = (e: PointerEvent) => {
+    if (!tpDrag || tpDrag.pid !== e.pointerId) return;
+    tpDrag.el.classList.remove('dragging');
+    tpDrag = null;
+  };
+  el.addEventListener('pointerup', endTpDrag);
+  el.addEventListener('pointercancel', endTpDrag);
+}
+
+$('opt-touch-save').addEventListener('click', () => {
+  audio.init();
+  audio.sfx('ui', 0);
+  tpSaved = {};
+  for (const id of TP_IDS) tpSaved[id] = { ...tpDraft[id] };
+  try { localStorage.setItem(TP_KEY, JSON.stringify(tpSaved)); } catch { /* ignore */ }
+  applyTouchPositions();
+  toast('Touch layout saved.', 1400);
+});
+
+drawTouchPreview();
+applyTouchPositions();
 
 for (const el of [optPixel, optFov, optCamDist, optParticles, optShake, optSens, optVol]) el.addEventListener('input', applyOptions);
 optQuality.addEventListener('change', () => {
@@ -944,8 +1105,9 @@ optMute.addEventListener('change', () => {
 // socket at another PC's address instead.
 
 type NetMode = 'create' | 'join';
-// Phones only join (they cannot host), so the app shell opens straight on Join Server.
-let netMode: NetMode = isNativeApp ? 'join' : 'create';
+// Phones host too (in-app server), so every device opens on Start New Server; the phone falls
+// back to Join Server only if its in-app server could not start.
+let netMode: NetMode = 'create';
 let fillSel: 'bots' | 'wait' = 'bots';
 
 const joinInput = $<HTMLInputElement>('join-host');
@@ -953,7 +1115,8 @@ const netNote = $('net-note');
 const lanNote = document.querySelector<HTMLElement>('#menu .lan-note');
 const DEFAULT_NET_NOTE = 'This PC hosts the arena. Friends on the same Wi-Fi join with the address below.';
 const JOIN_NET_NOTE = 'Type the host\'s address (shown on their LAN line). Rooms on that server appear below by themselves — tap one to join, or press Refresh.';
-const PHONE_NET_NOTE = 'Type the PC host\'s address once (shown on their LAN line). Rooms on that server appear below by themselves — tap one to join, or press Refresh.';
+const PHONE_HOST_NOTE = 'This phone hosts the arena. Friends on the same Wi-Fi join with the address below.';
+const PHONE_NET_NOTE = 'Type the host\'s address once (shown on their LAN line — a PC, or another phone running Ashen Oath). Rooms on that server appear below by themselves — tap one to join, or press Refresh.';
 
 /** Parse 'host', 'host:port' or 'http://host:port/' into host:port (default port 5173). */
 function parseHost(raw: string): string | null {
@@ -1030,7 +1193,7 @@ function renderNetUi() {
   createPane.hidden = netMode !== 'create';
   lanPanel.dataset.netMode = netMode;
   if (lanNote) lanNote.hidden = netMode === 'join';
-  netNote.textContent = netMode === 'join' ? (isNativeApp ? PHONE_NET_NOTE : JOIN_NET_NOTE) : DEFAULT_NET_NOTE;
+  netNote.textContent = netMode === 'join' ? (isNativeApp ? PHONE_NET_NOTE : JOIN_NET_NOTE) : (isNativeApp ? PHONE_HOST_NOTE : DEFAULT_NET_NOTE);
 }
 
 function setNetMode(next: NetMode) {
@@ -1088,12 +1251,14 @@ joinInput.addEventListener('keydown', (e) => {
 });
 renderNetUi();
 
-// Phone app shell: only "Join Server" makes sense (no local server here). Start in Join mode and,
-// if a host was used last time, dial it straight away so the Armory feed and browser come alive.
-if (isNativeApp) {
+// Phone fallback when the in-app server could not start: hide hosting and join another host.
+// If a host was used last time, dial it straight away so the Armory feed and browser come alive.
+function phoneJoinOnly() {
   const createEntry = document.querySelector<HTMLButtonElement>('#net-tab-row .net-entry[data-net="create"]');
   if (createEntry) createEntry.hidden = true;
   document.getElementById('net-tab-row')?.classList.add('is-solo');
+  net.setLocalHost(null);
+  setNetMode('join');
   const saved = localStorage.getItem('ashen-oath-host');
   if (saved) {
     joinInput.value = saved;
@@ -1180,8 +1345,8 @@ async function refreshServerDetails() {
   srvBusy = true;
   try {
     const [hRes, lRes] = await Promise.all([
-      fetch('/api/health', { cache: 'no-store' }),
-      fetch('/api/lobby', { cache: 'no-store' }),
+      fetch(net.http('/api/health'), { cache: 'no-store' }),
+      fetch(net.http('/api/lobby'), { cache: 'no-store' }),
     ]);
     if (!hRes.ok || !lRes.ok) throw new Error('offline');
     const health = (await hRes.json()) as { lan?: string[] };
@@ -1191,9 +1356,11 @@ async function refreshServerDetails() {
     const humans = rooms.reduce((n, r) => n + (Array.isArray(r.humans) ? r.humans.length : 0), 0);
     const bots = rooms.reduce((n, r) => n + (r.bots ?? 0), 0);
     srvDot.classList.remove('offline');
-    srvStatus.textContent = 'Online — hosting on this PC';
-    srvAddress.textContent = isLocalhost && health.lan && health.lan.length ? health.lan[0] : location.origin;
-    srvPort.textContent = location.port || (location.protocol === 'https:' ? '443' : '80');
+    srvStatus.textContent = isNativeApp ? 'Online — hosting on this phone' : 'Online — hosting on this PC';
+    srvAddress.textContent = (isLocalhost || isNativeApp) && health.lan && health.lan.length ? health.lan[0] : localOrigin();
+    srvPort.textContent = isNativeApp
+      ? (nativeHost.port ? String(nativeHost.port) : '—')
+      : (location.port || (location.protocol === 'https:' ? '443' : '80'));
     srvArena.textContent = mapName(lobby.map ?? game.mapId);
     srvPlayers.textContent = humans === 0
       ? `Nobody yet${bots ? ` · ${bots} bot${bots === 1 ? '' : 's'} ready` : ''}`
@@ -1225,7 +1392,7 @@ async function refreshServerDetails() {
 $('srv-copy').addEventListener('click', async () => {
   audio.init();
   audio.sfx('ui', 0);
-  const text = srvAddress.textContent && srvAddress.textContent !== '—' ? srvAddress.textContent : location.origin;
+  const text = srvAddress.textContent && srvAddress.textContent !== '—' ? srvAddress.textContent : localOrigin();
   try {
     await navigator.clipboard.writeText(text);
     toast(`Copied ${text} — send it to a friend on the same Wi-Fi`, 2400);
