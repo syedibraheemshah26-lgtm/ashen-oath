@@ -48,8 +48,19 @@ const SIDE_LUNGE = {
   bazooka: { lunge: 0, time: 0.001, dur: 1.65 },
 };
 const DODGE_DUR = 0.29;
+const DODGE_CD = 0.46;
 const DODGE_SPEED = 17.5;
 const DODGE_DECAY = 0.62;
+// Vertical prediction mirrors server/game.mjs tryJump / applyGravity so the jump arc is drawn
+// every frame instead of stepping between snapshots (and so airborne dodge presses can be gated
+// exactly like the server does).
+const PRED_JUMP_VY = 9.2;
+const PRED_GRAVITY = 26;
+/** Server posture-break stun window (server/game.mjs BROKEN_MIN): a dodge pressed inside it is queued, not refused. */
+const PRED_BROKEN_MIN = 2.0;
+/** Fastest visual catch-up the reconciliation residual may add (m/s): large corrections glide instead of popping. */
+const MAX_CORR_SPEED = 10;
+const MAX_CORR_SPEED_Y = 6;
 // Ground speeds (mirrored in server/game.mjs inputMove). Snappier than the old 4.5 / 6.3 m/s so
 // the close shoulder camera reads as a quick duelist rather than a trudge.
 const WALK_SPEED = 5.2;
@@ -65,8 +76,9 @@ const AIM_PITCH_MAX = 0.95;  // ... and drop this far below it
 const GUN_LEAD_SPEED = 90;
 /** Rocket flight speed (mirrors SIDEARMS.bazooka.speed in server/game.mjs) — used for lock-on lead. */
 const ROCKET_LEAD_SPEED = 15;
-/** How fast the predicted velocity eases toward the keys (1/s). Mirrors the server's input latency so stopping never pops. */
-const MOVE_ACCEL = 16;
+/** How fast the predicted velocity eases toward the keys (1/s). The server applies keys instantly each
+ *  tick; a high rate keeps the predictor within a couple of centimetres of it while still easing analog input. */
+const MOVE_ACCEL = 55;
 // Server-side collision constants the predictor mirrors (server/game.mjs: ARENA_RADIUS, PLAYER_RADIUS, OBSTACLES).
 const PRED_PLAYER_RADIUS = 0.48;
 const PRED_OBSTACLES = [
@@ -249,9 +261,29 @@ export class Game {
   private sprintFxLatch = 0;
   private predYaw = 0;
   private predReady = false;
+  /** Predicted vertical position/velocity (server gravity + jump press), with its own visual residual. */
+  private predY = 0;
+  private predVy = 0;
+  private predErrY = 0;
+  /** Local-clock time before which the server's dodge cooldown still refuses another dodge press. */
+  private predDodgeReadyAt = 0;
+  /** Snapshot-clock time the last locally predicted dodge press reaches the server. */
+  private predDodgePressAt = 0;
+  /** Snapshot-clock time a queued predicted jump fires (0 = none; server sees the press then). */
+  private predJumpQueuedAt = 0;
+  /** Snapshot-clock time the last predicted jump arc touches down (0 = no predicted arc yet). */
+  private predLandAt = 0;
+  /** Snapshot-clock time a predicted dodge/jump cancelled a snapshot-visible attack/heal/guard. */
+  private predCancelAt = 0;
+  /** Snapshot-clock end of the swing the local fighter is locked in (blocks walking while it plays). */
+  private predSwingUntil = 0;
+  /** Snapshot-clock start of that swing (so a stale sample only retires swings it could have seen). */
+  private predSwingFrom = 0;
+  /** True while the local fighter was dead/spectating: becoming live again is a respawn, not drift. */
+  private predWasDead = false;
   /** Visual residual (old predicted render − newest authoritative position), decayed over time. */
   /** Predicted (uncorrected) self trajectory samples, for reconciling snapshots at their own sample time. */
-  private predHist: { t: number; x: number; z: number }[] = [];
+  private predHist: { t: number; x: number; y: number; z: number }[] = [];
   private predErrX = 0;
   private predErrZ = 0;
   /** Wall-clock time the predictor was last advanced (snapshot arrival or previous frame). */
@@ -517,7 +549,10 @@ export class Game {
     this.predReady = false;
     this.lastSentX = 999; this.lastSentZ = 999; this.lastSentAim = 999; this.lastSentPitch = 999; this.lastSentShotYaw = 999; this.lastSentLock = false;
     this.predMoves.length = 0;
-    this.predErrX = 0; this.predErrZ = 0;
+    this.predErrX = 0; this.predErrZ = 0; this.predErrY = 0;
+    this.predY = 0; this.predVy = 0; this.predDodgeReadyAt = 0;
+    this.predDodgePressAt = 0; this.predJumpQueuedAt = 0; this.predLandAt = 0;
+    this.predCancelAt = 0; this.predSwingUntil = 0; this.predSwingFrom = 0; this.predWasDead = false;
     this.selfId = msg.id;
     this.gameMode = msg.mode;
     this.room = msg.room;
@@ -626,7 +661,10 @@ export class Game {
         // Reconcile against the moment the server actually sampled this snapshot, not the moment
         // the renderer got around to processing it (up to a whole slow frame later, during which
         // the predictor has already run ahead).
-        const snapAt = Number.isFinite(msg.lt) ? clamp(msg.lt as number, now - 0.25, now) : now;
+        // Use the true sample time (down to the retained prediction history) so a snapshot that
+        // arrives after a long stall is reconciled against the path at the moment it was taken,
+        // not against where the fighter is now. Older than that is dropped as stale in reconcileSelf.
+        const snapAt = Number.isFinite(msg.lt) ? clamp(msg.lt as number, now - 2.0, now) : now;
         this.reconcileSelf(ps, now, snapAt);
       }
     }
@@ -1041,14 +1079,25 @@ export class Game {
       const act = this.lookupAction(a);
       if (act === 'dodge') {
         this.net.act(act, aim, undefined, r3(mx), r3(mz));
-        // mirror the server's step-direction fallback (held keys, else backstep away from the aim)
-        let ddx = mx, ddz = mz;
-        const dm = Math.hypot(ddx, ddz);
-        if (dm < 0.15) { ddx = -Math.sin(aim) * 0.85; ddz = -Math.cos(aim) * 0.85; }
-        else { ddx /= dm; ddz /= dm; }
-        this.predMoves.push({ start: now, dur: DODGE_DUR, dx: ddx, dz: ddz, kind: 'dodge', dist: 0 });
-        if (this.predMoves.length > 6) this.predMoves.shift();
-        if (self && !self.last.spec) this.predYaw = aim;
+        // Only slide when the server would actually accept this press (cooldown, state, airborne,
+        // heal/attack commitment). Predicting refused presses is what made mashed dodges teleport:
+        // the client dashed 3.5 m, the snapshot said "still standing there" and reconciliation yanked
+        // the fighter back. A press the server takes but we skipped is adopted from the snapshot.
+        if (this.canPredictDodge(now, self)) {
+          // mirror the server's step-direction fallback (held keys, else backstep away from the aim)
+          let ddx = mx, ddz = mz;
+          const dm = Math.hypot(ddx, ddz);
+          if (dm < 0.15) { ddx = -Math.sin(aim) * 0.85; ddz = -Math.cos(aim) * 0.85; }
+          else { ddx /= dm; ddz /= dm; }
+          const startAt = now + this.inputLead();
+          this.cancelPlansAt(startAt);
+          this.predMoves.push({ start: startAt, dur: DODGE_DUR, dx: ddx, dz: ddz, kind: 'dodge', dist: 0 });
+          if (this.predMoves.length > 6) this.predMoves.shift();
+          // the server sets dodgeCdUntil = accept time + 0.46 on the snapshot clock
+          this.predDodgeReadyAt = Math.max(this.predDodgeReadyAt, startAt + DODGE_CD);
+          this.predDodgePressAt = startAt;
+          if (self && !self.last.spec) this.predYaw = aim;
+        }
       } else if (eqWp && (act === 'light' || act === 'heavy' || act === 'thrust' || act === 'art')) {
         // Trigger: fire the drawn sidearm (tap or hold on the attack control both land here).
         this.net.act('shoot', aim, eqWp);
@@ -1060,6 +1109,21 @@ export class Game {
         else if (act === 'thrust') this.planAttack(now, 'thrust', 0, undefined, aim, self);
         else if (act === 'art') this.planAttack(now, 'art', 0, undefined, aim, self);
         else if (act === 'guard' && self && !self.last.spec) this.predYaw = aim;
+        else if (act === 'jump' && this.canPredictJump(now, self)) {
+          // launch the predicted arc (server: vy 9.2, y 0.02, gravity 26). On a real network the
+          // server sees the press `lead` later, so schedule the launch on the same clock as the
+          // snapshot timeline; locally it starts on this very frame.
+          const lead = this.inputLead();
+          this.cancelPlansAt(now + lead);
+          this.predLandAt = now + lead + (2 * PRED_JUMP_VY) / PRED_GRAVITY;
+          if (lead > 0.004) {
+            this.predJumpQueuedAt = now + lead;
+          } else {
+            this.predJumpQueuedAt = 0;
+            this.predVy = PRED_JUMP_VY;
+            if (this.predY < 0.02) this.predY = 0.02;
+          }
+        }
       }
       // swing audio is NOT played on the press: the server's `swing` event fires when the swing
       // actually starts (including buffered follow-ups), so queued presses never double up.
@@ -1082,6 +1146,99 @@ export class Game {
       this.inputAcc = 0;
       this.lastSentX = mx; this.lastSentZ = mz; this.lastSentSprint = sprint; this.lastSentAim = aim; this.lastSentLock = lock; this.lastSentPitch = pitch; this.lastSentShotYaw = shotYaw;
       this.net.input(mx, mz, sprint, aim, lock, pitch, shotYaw);
+    }
+  }
+
+  /**
+   * Lead (s) between a local key press and the server acting on it, on the snapshot clock.
+   * snapAt (msg.lt) is the server sample time mapped through the MINIMUM downlink delay, so a
+   * press at local `now` is handled by the server at snapshot-clock `now + lead` (uplink + that
+   * minimum downlink). Smooth RTT is the best estimate available; clamped so a bad spike can't
+   * postpone prediction for long.
+   */
+  private inputLead(): number {
+    return clamp((this.net.rtt || 0) / 1000, 0, 0.15);
+  }
+
+  /** Whether the server would let this swing be abandoned for a dodge / jump at press time. */
+  private canCancelSwing(ent: Entity | undefined, now: number): boolean {
+    if (!ent) return true;
+    const s = ent.last;
+    if (s.state !== 'attack') return true;
+    const spec = this.swingSpec(s.kind, s.step, s.wp);
+    if (!spec) return false;
+    // snapshot fields are sampled at ent.lastAt; advance them to when the server handles the press
+    const st = s.st + Math.max(0, now - ent.lastAt) + this.inputLead();
+    // server canCancelAttack: free before the hitbox spawns, or in the recovery tail without a
+    // buffered follow-up. The client cannot see the server's queue, so the tail is conservative.
+    return st < spec.time || st >= spec.dur - 0.09;
+  }
+
+  /** Mirror of the server's tryDodge acceptance rules (cooldown + state + airborne). */
+  private canPredictDodge(now: number, self: Entity | undefined): boolean {
+    if (!self || self.last.spec) return false;
+    const phase = this.room?.phase;
+    if (phase !== 'live' && phase !== 'lobby') return false;
+    const lead = this.inputLead();
+    // The server checks its cooldown when the press lands (snapshot clock now + lead).
+    if (now + lead < this.predDodgeReadyAt) return false;
+    const s = self.last;
+    // Snapshot state was sampled at self.lastAt: age it to the server's handling time so a stale
+    // "dodge" that has already ended does not block prediction (and vice versa).
+    const st = s.st + Math.max(0, now - self.lastAt) + lead;
+    if (s.dead === 1 || s.state === 'dead' || s.state === 'resurrect' || s.state === 'mikiri') return false;
+    if (s.state === 'dodge' && st < s.sd) return false;
+    if (s.state === 'hit' && st < s.sd) return false;
+    if (s.state === 'deathblow' && st < s.sd) return false;
+    if (s.state === 'broken' && st < PRED_BROKEN_MIN - 0.03) return false;
+    if (s.state === 'heal' && st < 0.72) return false; // server: now < p.healAt (start + 0.72)
+    if (s.state === 'attack') {
+      const spec = this.swingSpec(s.kind, s.step, s.wp);
+      if (!spec) return false;
+      if (!(st < spec.time || st >= spec.dur - 0.09)) return false;
+    }
+    // server refuses while p.y > 0.12: use the predicted arc; ignore a snapshot sampled while
+    // airborne before our own predicted arc touched down (it is just stale, not a refusal)
+    if (this.predY > 0.12) return false;
+    if (s.y > 0.12 && self.lastAt > this.predLandAt + 0.05) return false;
+    return true;
+  }
+
+  /** Mirror of the server's tryJump acceptance rules (used only to predict the vertical arc). */
+  private canPredictJump(now: number, self: Entity | undefined): boolean {
+    if (!self || self.last.spec) return false;
+    const phase = this.room?.phase;
+    if (phase !== 'live' && phase !== 'lobby') return false;
+    const lead = this.inputLead();
+    const s = self.last;
+    const st = s.st + Math.max(0, now - self.lastAt) + lead;
+    if (s.dead === 1 || s.state === 'dead' || s.state === 'resurrect') return false;
+    if (s.state === 'broken') return false; // server tryJump always refuses while broken
+    if (s.state === 'hit' && st < s.sd) return false;
+    if (s.state === 'deathblow' && st < s.sd) return false;
+    if (s.state === 'dodge' && st < s.sd) return false;
+    if (s.state === 'mikiri' && st < s.sd) return false;
+    if (s.state === 'heal' && st < 0.72) return false;
+    if (s.state === 'attack') {
+      const spec = this.swingSpec(s.kind, s.step, s.wp);
+      if (!spec) return false;
+      if (!(st < spec.time || st >= spec.dur - 0.09)) return false;
+    }
+    // ground jump only when standing on the floor (server air jump is a head stomp we don't predict)
+    if (this.predY > 0.05 || this.predJumpQueuedAt > now) return false;
+    if (s.y > 0.05 && self.lastAt > this.predLandAt + 0.05) return false;
+    return true;
+  }
+
+  /** Truncate/remove attack plans when a predicted dodge or jump cancels the swing (server canCancelAttack). */
+  private cancelPlansAt(at: number) {
+    if (this.predSwingUntil > at) this.predSwingUntil = at;
+    this.predCancelAt = Math.max(this.predCancelAt, at);
+    for (let i = this.predMoves.length - 1; i >= 0; i--) {
+      const m = this.predMoves[i];
+      if (m.kind !== 'lunge') continue;
+      if (m.start >= at - 0.001) { this.predMoves.splice(i, 1); continue; }
+      if (m.start + m.dur > at) m.dur = Math.max(0.0001, at - m.start);
     }
   }
 
@@ -1123,13 +1280,15 @@ export class Game {
       return; // gulp timing is server-owned; let the snapshot absorb it
     }
     // an airborne sword press becomes the dive-slash (carries the jump forward for 0.3 s)
-    if ((last.y ?? 0) > 0.25) spec = AERIAL_LUNGE;
+    if (this.predY > 0.25 || (last.y ?? 0) > 0.25) spec = AERIAL_LUNGE;
     else if (nextKind === 'heavy') spec = HEAVY_LUNGE;
     else if (nextKind === 'thrust') spec = THRUST_LUNGE;
     else if (nextKind === 'art') spec = ART_LUNGE;
     else if (nextKind === 'side') spec = SIDE_LUNGE[(nextWp ?? 'pistol') as SidearmId];
     else spec = LIGHT_LUNGE[clamp(nextStep, 0, LIGHT_LUNGE.length - 1)];
     if (!spec) return;
+    // the swing locks walking from its start until the end of its clip
+    if (start + spec.dur > this.predSwingUntil) { this.predSwingUntil = start + spec.dur; this.predSwingFrom = start; }
     if (spec.lunge > 0) {
       // repeated presses while a swing plays target the same follow-up slot: never stack lunges
       const dup = this.predMoves.some((m) => m.kind === 'lunge' && Math.abs(m.start - start) < 0.03);
@@ -1611,6 +1770,7 @@ export class Game {
         // The local fighter is drawn where the predictor says, not where the last snapshot was.
         if (this.predictSelf(last, now)) {
           render.x = this.predX + this.predErrX;
+          render.y = Math.max(0, this.predY + this.predErrY);
           render.z = this.predZ + this.predErrZ;
           render.yaw = this.predYaw;
         }
@@ -1676,36 +1836,100 @@ export class Game {
     const live = (phase === 'live' || phase === 'lobby') && ps.dead !== 1 && ps.state !== 'dead';
     if (!live) {
       this.predX = ps.x; this.predZ = ps.z; this.predYaw = ps.yaw;
+      this.predY = ps.y || 0; this.predVy = 0; this.predErrY = 0;
       this.predErrX = 0; this.predErrZ = 0; this.predAt = now; this.predReady = true;
       this.predVelX = 0; this.predVelZ = 0;
       this.predMoves.length = 0;
       this.predHist.length = 0;
+      this.predDodgeReadyAt = 0;
+      this.predDodgePressAt = 0; this.predJumpQueuedAt = 0; this.predLandAt = 0;
+      this.predCancelAt = 0; this.predSwingUntil = 0; this.predSwingFrom = 0;
+      this.predWasDead = true;
       return;
     }
     if (!this.predReady) {
       this.predX = ps.x; this.predZ = ps.z; this.predYaw = ps.yaw;
+      this.predY = ps.y || 0; this.predVy = 0; this.predErrY = 0;
       this.predErrX = 0; this.predErrZ = 0; this.predAt = now; this.predReady = true;
       this.predVelX = 0; this.predVelZ = 0;
       this.predHist.length = 0;
+      this.predDodgeReadyAt = snapAt + (ps.cd ?? 0);
+      this.predWasDead = false;
+    } else if (this.predWasDead) {
+      // Respawn after death / spectate: jump straight to the spawn point, never glide across the arena.
+      this.predX = ps.x; this.predZ = ps.z; this.predYaw = ps.yaw;
+      this.predY = ps.y || 0; this.predVy = 0; this.predErrY = 0;
+      this.predErrX = 0; this.predErrZ = 0; this.predAt = now;
+      this.predVelX = 0; this.predVelZ = 0;
+      this.predHist.length = 0;
+      this.predMoves.length = 0;
+      this.predDodgeReadyAt = snapAt + (ps.cd ?? 0);
+      this.predDodgePressAt = 0; this.predJumpQueuedAt = 0; this.predLandAt = 0;
+      this.predCancelAt = 0; this.predSwingUntil = 0; this.predSwingFrom = 0;
+      this.predWasDead = false;
     } else {
+      // The snapshot carries the server's remaining dodge cooldown: snapAt + cd is the server's
+      // cooldown expiry mapped onto the snapshot clock. Use it as the authority — but a snapshot
+      // sampled BEFORE a locally predicted press can't know about that press yet, so keep the
+      // local estimate until a newer sample confirms or refutes it.
+      const cdLeft = ps.cd ?? 0;
+      const snapReady = snapAt + cdLeft;
+      const freshVsPress = snapAt >= this.predDodgePressAt - 0.001;
       // Align a dodge to the authoritative action clock BEFORE integrating, otherwise a dodge
       // planned at key-press time runs up to one server tick early (0.3-0.6 m of drift).
       if (ps.state === 'dodge') {
         const tStart = snapAt - ps.st;
-        const known = this.predMoves.find((m) => m.kind === 'dodge' && m.start > snapAt - 1.2 && m.start < snapAt + 0.12);
-        if (known) {
-          known.start = tStart; known.dur = DODGE_DUR;
+        // Align the NEAREST locally planned dodge started at or before the sample; remove every
+        // other dodge plan from the past (the server plays one dodge at a time, so anything else
+        // is a phantom refused press that would slide on top of the real dash). Plans whose start
+        // is newer than this sample are presses still in flight — leave them alone.
+        let match: (typeof this.predMoves)[number] | null = null;
+        let best = 0.35;
+        for (const m of this.predMoves) {
+          if (m.kind !== 'dodge') continue;
+          if (m.start < snapAt - 1.2 || m.start > snapAt + 0.02) continue;
+          const dd = Math.abs(m.start - tStart);
+          if (dd < best) { best = dd; match = m; }
+        }
+        for (let i = this.predMoves.length - 1; i >= 0; i--) {
+          const m = this.predMoves[i];
+          if (m.kind === 'dodge' && m !== match && m.start <= snapAt + 0.02) this.predMoves.splice(i, 1);
+        }
+        if (match) {
+          match.start = tStart; match.dur = DODGE_DUR;
         } else {
-          // A dodge we did not press ourselves (e.g. the server resolved a held-key fallback):
-          // credit its slide from the server clock so it is still predicted.
+          // A dodge we did not predict ourselves (press inside the cooldown margin, posture-break
+          // escape, ...): credit its slide from the server clock so it is still predicted.
           let dx = -Math.sin(ps.yaw), dz = -Math.cos(ps.yaw);
           const mag = Math.hypot(this.moveMx, this.moveMz);
           if (mag >= 0.15) { dx = this.moveMx / mag; dz = this.moveMz / mag; }
+          // A dodge already under way when first seen: keep its plan start at/before the sample.
           this.predMoves.push({ start: tStart, dur: DODGE_DUR, dx, dz, kind: 'dodge', dist: 0 });
           if (this.predMoves.length > 6) this.predMoves.shift();
         }
+        // cd started with this dodge: exact expiry = tStart + DODGE_CD (mapped).
+        const ready = tStart + DODGE_CD;
+        if (freshVsPress) this.predDodgeReadyAt = Math.max(ready, snapReady);
+        else this.predDodgeReadyAt = Math.max(this.predDodgeReadyAt, ready);
+        if (freshVsPress) this.predDodgePressAt = 0;
       } else if (ps.state === 'hit' || ps.state === 'broken' || ps.state === 'dead' || ps.state === 'mikiri') {
         this.predMoves.length = 0;
+        this.predSwingUntil = 0; this.predSwingFrom = 0;
+        if (freshVsPress) { this.predDodgeReadyAt = snapReady; this.predDodgePressAt = 0; }
+      } else {
+        // A sample that is newer than our press AND still shows plain idle with no cooldown
+        // confirms the server refused the press — but only once it was taken well after the press
+        // reaches the server. A sample caught in the few ms while the press is still in flight also
+        // reads "idle, cd 0" and must not clear the local cooldown (that let a mashed second dodge
+        // through as a phantom slide the server never played).
+        const confirmsRefusal = cdLeft <= 0 && snapAt >= this.predDodgePressAt + 0.12;
+        if (freshVsPress && confirmsRefusal) { this.predDodgeReadyAt = snapReady; this.predDodgePressAt = 0; }
+        else if (cdLeft > 0 || snapReady > this.predDodgeReadyAt) this.predDodgeReadyAt = Math.max(this.predDodgeReadyAt, snapReady);
+        // Not dodging: retire dodge plans that have run out (refused presses / finished steps).
+        for (let i = this.predMoves.length - 1; i >= 0; i--) {
+          const m = this.predMoves[i];
+          if (m.kind === 'dodge' && m.start + DODGE_DUR + 0.25 < snapAt) this.predMoves.splice(i, 1);
+        }
       }
       // Reconcile at the snapshot's own sample time `snapAt` (local clock). The predicted base is
       // re-anchored onto the server: base = server position at snapAt + the locally predicted
@@ -1717,21 +1941,35 @@ export class Game {
       // offset on every snapshot: a standing fighter slid back and forth half a metre at the
       // snapshot rate, which the rig read as running — walk/run clip flapping — with the camera
       // lurching along.)
-      let px: number, pz: number;
-      if (snapAt >= this.predAt) {
+      let px: number, pz: number, py: number;
+      // A sample that is more than half a second old (huge stall / backlog) is no longer a useful
+      // anchor: the fighter has moved a long way since, so correcting toward it would only pop.
+      let tooStale = now - snapAt > 0.5;
+      if (tooStale) {
+        px = ps.x; pz = ps.z; py = ps.y || 0;
+      } else if (snapAt >= this.predAt) {
         // No frame since the sample: advance the prediction to the sample instant.
         this.predictSelf(ps, snapAt);
-        px = this.predX; pz = this.predZ;
+        px = this.predX; pz = this.predZ; py = this.predY;
       } else {
         // The sample predates the last rendered frame: read the predicted path at that instant.
         const h = this.predSampleAt(snapAt);
-        if (h) { px = h.x; pz = h.z; }
-        else { px = this.predX; pz = this.predZ; }
+        if (h) { px = h.x; pz = h.z; py = h.y; }
+        else if (this.predHist.length && snapAt < this.predHist[0].t - 0.06) {
+          // Older than any recorded path (huge network / frame stall): comparing it against
+          // today's position would mistake minutes of motion for prediction error. Drop it.
+          px = ps.x; pz = ps.z; py = ps.y || 0; tooStale = true;
+        } else { px = this.predX; pz = this.predZ; py = this.predY; }
       }
-      const dx = ps.x - px, dz = ps.z - pz;
-      // A disagreement this large is a teleport (respawn, round reset), not drift: snap cleanly.
-      if (Math.hypot(dx, dz) > 3) {
+      const dx = tooStale ? 0 : ps.x - px, dz = tooStale ? 0 : ps.z - pz;
+      const dy = tooStale ? 0 : (ps.y || 0) - py;
+      // Only an absurd disagreement (multi-arena teleport) snaps the base outright; every ordinary
+      // correction is parked in the residual, which glides to the truth at a bounded speed. True
+      // respawns were already handled above (predWasDead / non-live), so a 3 m correction after an
+      // unpredicted dodge now glides instead of popping the fighter across the screen in one frame.
+      if (Math.hypot(dx, dz) > 14) {
         this.predX = ps.x; this.predZ = ps.z; this.predErrX = 0; this.predErrZ = 0;
+        this.predY = ps.y || 0; this.predVy = 0; this.predErrY = 0;
         this.predYaw = ps.yaw; this.predVelX = 0; this.predVelZ = 0;
         this.predAt = Math.max(this.predAt, snapAt);
         this.predHist.length = 0;
@@ -1739,8 +1977,18 @@ export class Game {
         this.predX += dx; this.predZ += dz;
         this.predErrX -= dx; this.predErrZ -= dz;
         for (const h of this.predHist) { h.x += dx; h.z += dz; }
+        // Vertical anchor: only a big mismatch (unpredicted launch/landing) snaps; arc drift glides.
+        if (Math.abs(dy) > 2.5) {
+          this.predY = ps.y || 0; this.predVy = 0; this.predErrY = 0;
+          for (const h of this.predHist) h.y += dy;
+        } else {
+          this.predY += dy; this.predErrY -= dy;
+          if (this.predY <= 0 && (ps.y || 0) <= 0.001) { this.predY = 0; this.predVy = 0; }
+          for (const h of this.predHist) h.y += dy;
+        }
       }
-      if (Math.abs(normAngle(ps.yaw - this.predYaw)) > 1.1) this.predYaw = ps.yaw;
+      // Facing is turned smoothly by the predictor itself; only a true half-turn correction snaps.
+      if (Math.abs(normAngle(ps.yaw - this.predYaw)) > 2.4) this.predYaw = ps.yaw;
     }
 
     // Re-anchor planned lunges onto the authoritative attack clock. The snapshot knows exactly when
@@ -1748,14 +1996,22 @@ export class Game {
     // key-press time (possibly early or late when the press was buffered) is snapped to that clock
     // rather than shoving the fighter on its own schedule, and a swing that never started loses its
     // plan so it can never fire a phantom forward hop.
+    const cancelFresh = snapAt >= this.predCancelAt;
     if (ps.state === 'attack') {
       const spec = this.swingSpec(ps.kind, ps.step, ps.wp);
-      const tStart = now - ps.st;
+      const tStart = snapAt - ps.st;
+      // Walk lock: the server blocks walking for the whole swing (until actionStart + actionDur).
+      const endAt = tStart + (ps.sd > 0 ? ps.sd : spec?.dur ?? 0);
+      if (cancelFresh) { this.predSwingUntil = endAt; this.predSwingFrom = tStart; }
+      else if (endAt > this.predSwingUntil) { this.predSwingUntil = endAt; this.predSwingFrom = tStart; }
       if (spec) {
-        let idx = -1;
+        let idx = -1, best = 0.24;
         for (let i = 0; i < this.predMoves.length; i++) {
           const m = this.predMoves[i];
-          if (m.kind === 'lunge' && Math.abs(m.start - tStart) < 0.24) { idx = i; break; }
+          if (m.kind !== 'lunge') continue;
+          if (m.start > snapAt + 0.02) continue; // press still in flight, newer than this sample
+          const dd = Math.abs(m.start - tStart);
+          if (dd < best) { best = dd; idx = i; }
         }
         if (idx >= 0) {
           const m = this.predMoves[idx];
@@ -1768,30 +2024,39 @@ export class Game {
       }
       for (let i = this.predMoves.length - 1; i >= 0; i--) {
         const m = this.predMoves[i];
-        if (m.kind === 'lunge' && m.start < tStart - 0.24) this.predMoves.splice(i, 1);
+        if (m.kind === 'lunge' && m.start <= snapAt + 0.02 && m.start < tStart - 0.24) this.predMoves.splice(i, 1);
       }
     } else {
-      // not attacking: a lunge that was meant to start by now never happened on the server
+      // Swing lock ends once a sample newer than the last predicted cancel shows no attack, provided
+      // the sampled swing had already started when this snapshot was taken (a queued follow-up
+      // pressed after the sample must survive until a newer snapshot sees it).
+      if (cancelFresh && this.predSwingUntil > snapAt && this.predSwingFrom <= snapAt + 0.02) {
+        this.predSwingUntil = snapAt; this.predSwingFrom = 0;
+      }
+      // Not attacking: retire lunge plans the server has already had time to see and did not start.
+      // Compared against the SAMPLE time (not wall-clock now): a press newer than this snapshot may
+      // still be in flight to the server, and dropping it used to make chained presses flicker.
       for (let i = this.predMoves.length - 1; i >= 0; i--) {
         const m = this.predMoves[i];
-        if (m.kind === 'lunge' && m.start <= now + 0.03) this.predMoves.splice(i, 1);
+        if (m.kind === 'lunge' && m.start <= snapAt + 0.02 && m.start < snapAt - 0.06) this.predMoves.splice(i, 1);
       }
     }
   }
 
   /** Interpolated predicted (uncorrected) position at local time `t`, from the recorded path. */
-  private predSampleAt(t: number): { x: number; z: number } | null {
+  private predSampleAt(t: number): { x: number; y: number; z: number } | null {
     const h = this.predHist;
     if (!h.length) return null;
-    if (t <= h[0].t) return t < h[0].t - 0.06 ? null : { x: h[0].x, z: h[0].z };
+    if (t <= h[0].t) return t < h[0].t - 0.06 ? null : { x: h[0].x, y: h[0].y, z: h[0].z };
     for (let i = h.length - 1; i > 0; i--) {
       const a = h[i - 1], b = h[i];
       if (t >= a.t && t <= b.t) {
         const k = (t - a.t) / Math.max(1e-4, b.t - a.t);
-        return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k };
+        return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k };
       }
     }
-    return { x: h[h.length - 1].x, z: h[h.length - 1].z };
+    const l = h[h.length - 1];
+    return { x: l.x, y: l.y, z: l.z };
   }
 
   /** Advance the local prediction to `now`. Returns true when the predicted position should be rendered. */
@@ -1799,7 +2064,10 @@ export class Game {
     if (!this.predReady) return false;
     const phase = this.room?.phase;
     const live = (phase === 'live' || phase === 'lobby') && last.dead !== 1 && last.state !== 'dead';
-    const step = clamp(now - this.predAt, 0, 0.5);
+    // Cap the per-frame catch-up at the same 100 ms the rest of the frame sim uses: after a long
+    // hitch the fighter does not teleport half a second down the road in one frame; the snapshot
+    // reconcile glides the difference instead.
+    const step = clamp(now - this.predAt, 0, 0.1);
     const t0 = now - step;
     const t1 = now;
     this.predAt = now;
@@ -1807,8 +2075,27 @@ export class Game {
     if (step <= 0) return true;
 
     const state = last.state;
-    const moving = state === 'idle' || state === 'heal';
-    const guard = last.guard === 1;
+    const self = this.entities.get(this.selfId);
+    const snapT = self ? self.lastAt : now;
+    // The server only walks while its state is idle/heal. Model that state at t1 from the
+    // snapshot (aged by the snapshot clock), overridden by our own predicted swings and dodges:
+    // trusting the stale snapshot state made the client keep walking through a predicted dodge
+    // (or a swing that a dodge had already cancelled), adding a full phantom stride per action.
+    const swingBlocked = this.predSwingUntil > t1;
+    let dodgeBlocked = false;
+    for (const mv of this.predMoves) {
+      if (mv.kind === 'dodge' && t1 >= mv.start && t1 < mv.start + mv.dur) { dodgeBlocked = true; break; }
+    }
+    // Snapshot busy window: timed actions hold their state until start + sd (sample time + sd - st).
+    const snapCanceled = snapT < this.predCancelAt;
+    let snapBusyUntil = last.sd > 0 ? snapT + Math.max(0, last.sd - last.st) : 0;
+    const snapTimed = state === 'hit' || state === 'broken' || state === 'dead' ||
+      state === 'deathblow' || state === 'dodge' || state === 'mikiri' || state === 'resurrect';
+    const snapBlocked = (snapTimed && t1 < snapBusyUntil) ||
+      (state === 'attack' && ((snapCanceled && t1 < this.predCancelAt) || (!snapCanceled && t1 < snapBusyUntil)));
+    const snapHeal = state === 'heal' && t1 < snapBusyUntil && t1 < (snapCanceled ? this.predCancelAt : Infinity);
+    const moving = !swingBlocked && !dodgeBlocked && !snapBlocked;
+    const guard = last.guard === 1 && !swingBlocked && !dodgeBlocked;
     const mag = Math.hypot(this.moveMx, this.moveMz);
 
     // Smoothed local velocity: the predicted fighter accelerates/coasts over ~60 ms just like the
@@ -1818,8 +2105,8 @@ export class Game {
     if (moving && mag > 0.02) {
       let speed = this.input.sprinting ? SPRINT_SPEED : WALK_SPEED;
       if (guard) speed = GUARD_SPEED;
-      if (state === 'heal') speed = HEAL_SPEED;
-      if (last.y > 0.02) speed *= 0.86;
+      if (snapHeal) speed = HEAL_SPEED;
+      if (this.predY > 0.02) speed *= 0.86;
       tvx = this.moveMx * speed;
       tvz = this.moveMz * speed;
     }
@@ -1865,15 +2152,40 @@ export class Game {
       }
     }
 
-    // absorb residual drift (network jitter, server-side pushes) — relaxed walking, quick when busy
+    // A queued jump press fires when the server would actually receive it.
+    if (this.predJumpQueuedAt > 0 && t1 >= this.predJumpQueuedAt) {
+      this.predJumpQueuedAt = 0;
+      this.predVy = PRED_JUMP_VY;
+      if (this.predY < 0.02) this.predY = 0.02;
+    }
+
+    // vertical arc: mirror the server's applyGravity / tryJump (vy 9.2, gravity 26)
+    if (this.predY > 0 || this.predVy > 0) {
+      this.predVy -= PRED_GRAVITY * step;
+      this.predY += this.predVy * step;
+      if (this.predY <= 0) { this.predY = 0; this.predVy = 0; }
+    }
+
+    // absorb residual drift (network jitter, server-side pushes) — relaxed walking, quick when busy,
+    // but always capped in speed so a large correction glides instead of popping in one frame
     const decay = Math.exp(-(moving ? 12 : 22) * step);
-    this.predErrX *= decay; this.predErrZ *= decay;
+    const maxD = MAX_CORR_SPEED * step;
+    let cdx = this.predErrX * decay - this.predErrX;
+    let cdz = this.predErrZ * decay - this.predErrZ;
+    const cdl = Math.hypot(cdx, cdz);
+    if (cdl > maxD && cdl > 1e-9) { const k = maxD / cdl; cdx *= k; cdz *= k; }
+    this.predErrX += cdx; this.predErrZ += cdz;
+    const maxDy = MAX_CORR_SPEED_Y * step;
+    let cdy = this.predErrY * decay - this.predErrY;
+    if (Math.abs(cdy) > maxDy) cdy = Math.sign(cdy) * maxDy;
+    this.predErrY += cdy;
     if (Math.hypot(this.predErrX, this.predErrZ) < 0.002) { this.predErrX = 0; this.predErrZ = 0; }
+    if (Math.abs(this.predErrY) < 0.002) this.predErrY = 0;
 
     // record the uncorrected path so a late-arriving snapshot can be reconciled at its sample time
-    this.predHist.push({ t: t1, x: this.predX, z: this.predZ });
-    if (this.predHist.length > 40) this.predHist.shift();
-    while (this.predHist.length > 2 && this.predHist[1].t < t1 - 0.5) this.predHist.shift();
+    this.predHist.push({ t: t1, x: this.predX, y: this.predY, z: this.predZ });
+    if (this.predHist.length > 260) this.predHist.shift();
+    while (this.predHist.length > 2 && this.predHist[1].t < t1 - 2.0) this.predHist.shift();
 
     // facing: attacks/dodges/guard square up on the aim (which points at the locked target when there
     // is one); plain walking turns into the move direction. Lock-on only owns the camera: the body
